@@ -1,0 +1,51 @@
+options:
+  parameters: {author: grc2rs examples, catch_exceptions: 'True', category: '[GRC
+      Hier Blocks]', cmake_opt: '', comment: '', copyright: '', description: '', gen_cmake: 'On',
+    gen_linking: dynamic, generate_options: no_gui, hier_block_src_path: '.:', id: passthrough,
+    max_nouts: '0', output_language: python, placement: '(0,0)', qt_qss_theme: '',
+    realtime_scheduling: '', run: 'True', run_command: '{python} -u {filename}', run_options: run,
+    sizing_mode: fixed, thread_safe_setters: '', title: Passthrough, window_size: '(1000,1000)'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 8]
+    rotation: 0
+    state: enabled
+blocks:
+- name: samp_rate
+  id: variable
+  parameters: {value: '48000', comment: ''}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 200]
+    rotation: 0
+    state: enabled
+- name: radio_rx
+  id: blocks_file_source
+  parameters: {file: rx_audio.f32, type: float, repeat: 'False', vlen: '1', offset: '0',
+    length: '0', begin_tag: pmt.PMT_NIL, comment: '', affinity: '', alias: '', maxoutbuf: '0',
+    minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [188, 260]
+    rotation: 0
+    state: enabled
+- name: speaker
+  id: audio_sink
+  parameters: {samp_rate: samp_rate, device_name: '', ok_to_block: 'True', num_inputs: '1',
+    comment: '', affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [368, 320]
+    rotation: 0
+    state: enabled
+connections:
+- [radio_rx, '0', speaker, '0']
+metadata: {file_format: 1, grc_version: 3.10.12.0}

@@ -1,0 +1,401 @@
+options:
+  parameters: {author: grc2rs examples, catch_exceptions: 'True', category: '[GRC
+      Hier Blocks]', cmake_opt: '', comment: '', copyright: '', description: '', gen_cmake: 'On',
+    gen_linking: dynamic, generate_options: no_gui, hier_block_src_path: '.:', id: rtty75_text,
+    max_nouts: '0', output_language: python, placement: '(0,0)', qt_qss_theme: '',
+    realtime_scheduling: '', run: 'True', run_command: '{python} -u {filename}', run_options: run,
+    sizing_mode: fixed, thread_safe_setters: '', title: RTTY 75 text, window_size: '(1000,1000)'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 8]
+    rotation: 0
+    state: enabled
+blocks:
+- name: samp_rate
+  id: variable
+  parameters: {value: '48000', comment: ''}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 200]
+    rotation: 0
+    state: enabled
+- name: decim
+  id: variable
+  parameters: {value: '8', comment: ''}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [188, 260]
+    rotation: 0
+    state: enabled
+- name: rate
+  id: variable
+  parameters: {value: samp_rate/decim, comment: ''}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [368, 320]
+    rotation: 0
+    state: enabled
+- name: baud
+  id: variable
+  parameters: {value: '75', comment: ''}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [548, 380]
+    rotation: 0
+    state: enabled
+- name: mark
+  id: variable
+  parameters: {value: '1275', comment: ''}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [728, 200]
+    rotation: 0
+    state: enabled
+- name: space
+  id: variable
+  parameters: {value: '2125', comment: ''}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [908, 260]
+    rotation: 0
+    state: enabled
+- name: bit
+  id: variable
+  parameters: {value: int(round(rate/baud)), comment: ''}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1088, 320]
+    rotation: 0
+    state: enabled
+- name: pre_lpf
+  id: low_pass_filter
+  parameters: {type: fir_filter_fff, decim: decim, interp: '1', gain: '1', samp_rate: samp_rate,
+    cutoff_freq: '2700', width: '1000', win: window.WIN_HAMMING, beta: '6.76', comment: '',
+    affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1268, 380]
+    rotation: 0
+    state: enabled
+- name: radio_rx
+  id: blocks_file_source
+  parameters: {file: rx_audio.f32, type: float, repeat: 'False', vlen: '1', offset: '0',
+    length: '0', begin_tag: pmt.PMT_NIL, comment: '', affinity: '', alias: '', maxoutbuf: '0',
+    minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1448, 200]
+    rotation: 0
+    state: enabled
+- name: mark_i_lo
+  id: analog_sig_source_x
+  parameters: {type: float, samp_rate: rate, waveform: analog.GR_COS_WAVE, freq: mark,
+    amp: '2', offset: '0', phase: '0', showports: 'False', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1628, 260]
+    rotation: 0
+    state: enabled
+- name: mark_i_mix
+  id: blocks_multiply_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1808, 320]
+    rotation: 0
+    state: enabled
+- name: mark_i_bit
+  id: blocks_moving_average_xx
+  parameters: {type: float, length: bit, scale: 1.0/bit, max_iter: '4000', vlen: '1',
+    comment: '', affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1988, 380]
+    rotation: 0
+    state: enabled
+- name: mark_i_sq
+  id: blocks_multiply_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2168, 200]
+    rotation: 0
+    state: enabled
+- name: mark_q_lo
+  id: analog_sig_source_x
+  parameters: {type: float, samp_rate: rate, waveform: analog.GR_SIN_WAVE, freq: mark,
+    amp: '2', offset: '0', phase: '0', showports: 'False', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2348, 260]
+    rotation: 0
+    state: enabled
+- name: mark_q_mix
+  id: blocks_multiply_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2528, 320]
+    rotation: 0
+    state: enabled
+- name: mark_q_bit
+  id: blocks_moving_average_xx
+  parameters: {type: float, length: bit, scale: 1.0/bit, max_iter: '4000', vlen: '1',
+    comment: '', affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2708, 380]
+    rotation: 0
+    state: enabled
+- name: mark_q_sq
+  id: blocks_multiply_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2888, 200]
+    rotation: 0
+    state: enabled
+- name: mark_power
+  id: blocks_add_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [3068, 260]
+    rotation: 0
+    state: enabled
+- name: space_i_lo
+  id: analog_sig_source_x
+  parameters: {type: float, samp_rate: rate, waveform: analog.GR_COS_WAVE, freq: space,
+    amp: '2', offset: '0', phase: '0', showports: 'False', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [3248, 320]
+    rotation: 0
+    state: enabled
+- name: space_i_mix
+  id: blocks_multiply_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [3428, 380]
+    rotation: 0
+    state: enabled
+- name: space_i_bit
+  id: blocks_moving_average_xx
+  parameters: {type: float, length: bit, scale: 1.0/bit, max_iter: '4000', vlen: '1',
+    comment: '', affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [3608, 200]
+    rotation: 0
+    state: enabled
+- name: space_i_sq
+  id: blocks_multiply_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [3788, 260]
+    rotation: 0
+    state: enabled
+- name: space_q_lo
+  id: analog_sig_source_x
+  parameters: {type: float, samp_rate: rate, waveform: analog.GR_SIN_WAVE, freq: space,
+    amp: '2', offset: '0', phase: '0', showports: 'False', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [3968, 320]
+    rotation: 0
+    state: enabled
+- name: space_q_mix
+  id: blocks_multiply_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [4148, 380]
+    rotation: 0
+    state: enabled
+- name: space_q_bit
+  id: blocks_moving_average_xx
+  parameters: {type: float, length: bit, scale: 1.0/bit, max_iter: '4000', vlen: '1',
+    comment: '', affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [4328, 200]
+    rotation: 0
+    state: enabled
+- name: space_q_sq
+  id: blocks_multiply_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [4508, 260]
+    rotation: 0
+    state: enabled
+- name: space_power
+  id: blocks_add_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [4688, 320]
+    rotation: 0
+    state: enabled
+- name: difference
+  id: blocks_sub_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [4868, 380]
+    rotation: 0
+    state: enabled
+- name: total
+  id: blocks_add_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [5048, 200]
+    rotation: 0
+    state: enabled
+- name: floor
+  id: blocks_add_const_vxx
+  parameters: {type: float, const: 1e-6, vlen: '1', comment: '', affinity: '', alias: '',
+    maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [5228, 260]
+    rotation: 0
+    state: enabled
+- name: soft_bits
+  id: blocks_divide_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [5408, 320]
+    rotation: 0
+    state: enabled
+- name: screen
+  id: grrt_rtty_text_sink
+  parameters: {samp_rate: rate, baud: baud, quality: '0.75', usos: 'True', comment: '',
+    affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [5588, 380]
+    rotation: 0
+    state: enabled
+connections:
+- [radio_rx, '0', pre_lpf, '0']
+- [pre_lpf, '0', mark_i_mix, '0']
+- [mark_i_lo, '0', mark_i_mix, '1']
+- [mark_i_mix, '0', mark_i_bit, '0']
+- [mark_i_bit, '0', mark_i_sq, '0']
+- [mark_i_bit, '0', mark_i_sq, '1']
+- [pre_lpf, '0', mark_q_mix, '0']
+- [mark_q_lo, '0', mark_q_mix, '1']
+- [mark_q_mix, '0', mark_q_bit, '0']
+- [mark_q_bit, '0', mark_q_sq, '0']
+- [mark_q_bit, '0', mark_q_sq, '1']
+- [mark_i_sq, '0', mark_power, '0']
+- [mark_q_sq, '0', mark_power, '1']
+- [pre_lpf, '0', space_i_mix, '0']
+- [space_i_lo, '0', space_i_mix, '1']
+- [space_i_mix, '0', space_i_bit, '0']
+- [space_i_bit, '0', space_i_sq, '0']
+- [space_i_bit, '0', space_i_sq, '1']
+- [pre_lpf, '0', space_q_mix, '0']
+- [space_q_lo, '0', space_q_mix, '1']
+- [space_q_mix, '0', space_q_bit, '0']
+- [space_q_bit, '0', space_q_sq, '0']
+- [space_q_bit, '0', space_q_sq, '1']
+- [space_i_sq, '0', space_power, '0']
+- [space_q_sq, '0', space_power, '1']
+- [mark_power, '0', difference, '0']
+- [mark_power, '0', total, '0']
+- [space_power, '0', difference, '1']
+- [space_power, '0', total, '1']
+- [difference, '0', soft_bits, '0']
+- [total, '0', floor, '0']
+- [floor, '0', soft_bits, '1']
+- [soft_bits, '0', screen, '0']
+metadata: {file_format: 1, grc_version: 3.10.12.0}

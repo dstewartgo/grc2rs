@@ -1,0 +1,39 @@
+id: grrt_psk_text_sink
+label: PSK Text Display
+category: '[Handheld Radio]'
+flags: [ python ]
+
+parameters:
+- id: samp_rate
+  label: Sample Rate
+  dtype: real
+  default: '500'
+- id: baud
+  label: Baud
+  dtype: real
+  default: '31.25'
+- id: quality
+  label: Quality (0-1)
+  dtype: real
+  default: '0.5'
+
+inputs:
+- label: i
+  domain: stream
+  dtype: float
+- label: q
+  domain: stream
+  dtype: float
+
+templates:
+  imports: import grrt
+  make: grrt.psk_text_sink(${samp_rate}, ${baud}, ${quality})
+
+documentation: |-
+  Decodes PSK31 and its faster kin (BPSK with Varicode) and shows the text: on the radio's screen when grc2rs compiles the flowgraph, on the console in GNU Radio.
+
+  Inputs: the signal's I and Q, its tone mixed down to about 0 Hz and filtered; it finds a signal up to 1.28 of the baud to either side (40 Hz for PSK31) and follows it. The sample rate must be 8 to 16 whole samples a bit: 500 for PSK31.
+
+  Quality: how plainly the bits must be one or the other. Lower shows weaker signals and more rubbish from noise.
+
+file_format: 1

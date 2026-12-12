@@ -1,0 +1,21 @@
+[package]
+name = "grc2rs-target-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Builds a grc2rs-generated flowgraph for thumbv7em-none-eabihf to prove it is no_std and to measure size"
+
+[[bin]]
+name = "grc2rs-target-check"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "grc2rs-plugin-check"
+path = "src/plugin.rs"
+test = false
+bench = false
+
+[dependencies]
+grrt = { path = "../runtime" }

@@ -1,0 +1,7 @@
+/target/
+__pycache__/
+*.pyc
+# written by grc2rs before each harness / target build
+/harness/src/generated.rs
+/target-check/src/generated.rs
+/harness/src/generated_text.rs

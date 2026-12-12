@@ -1,0 +1,213 @@
+options:
+  parameters: {author: grc2rs examples, catch_exceptions: 'True', category: '[GRC
+      Hier Blocks]', cmake_opt: '', comment: '', copyright: '', description: '', gen_cmake: 'On',
+    gen_linking: dynamic, generate_options: no_gui, hier_block_src_path: '.:', id: afsk_tones,
+    max_nouts: '0', output_language: python, placement: '(0,0)', qt_qss_theme: '',
+    realtime_scheduling: '', run: 'True', run_command: '{python} -u {filename}', run_options: run,
+    sizing_mode: fixed, thread_safe_setters: '', title: AFSK 1200 tone discriminator,
+    window_size: '(1000,1000)'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 8]
+    rotation: 0
+    state: enabled
+blocks:
+- name: samp_rate
+  id: variable
+  parameters: {value: '48000', comment: ''}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 200]
+    rotation: 0
+    state: enabled
+- name: baud
+  id: variable
+  parameters: {value: '1200', comment: ''}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [188, 260]
+    rotation: 0
+    state: enabled
+- name: radio_rx
+  id: blocks_file_source
+  parameters: {file: rx_audio.f32, type: float, repeat: 'False', vlen: '1', offset: '0',
+    length: '0', begin_tag: pmt.PMT_NIL, comment: '', affinity: '', alias: '', maxoutbuf: '0',
+    minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [368, 320]
+    rotation: 0
+    state: enabled
+- name: pre_lpf
+  id: low_pass_filter
+  parameters: {type: fir_filter_fff, decim: '4', interp: '1', gain: '1', samp_rate: samp_rate,
+    cutoff_freq: '3000', width: '1000', win: window.WIN_HAMMING, beta: '6.76', comment: '',
+    affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [548, 380]
+    rotation: 0
+    state: enabled
+- name: mark_bpf
+  id: band_pass_filter
+  parameters: {type: fir_filter_fff, decim: '1', interp: '1', gain: '1', samp_rate: samp_rate/4,
+    low_cutoff_freq: '900', high_cutoff_freq: '1500', width: '400', win: window.WIN_HAMMING,
+    beta: '6.76', comment: '', affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [728, 200]
+    rotation: 0
+    state: enabled
+- name: space_bpf
+  id: band_pass_filter
+  parameters: {type: fir_filter_fff, decim: '1', interp: '1', gain: '1', samp_rate: samp_rate/4,
+    low_cutoff_freq: '1900', high_cutoff_freq: '2500', width: '400', win: window.WIN_HAMMING,
+    beta: '6.76', comment: '', affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [908, 260]
+    rotation: 0
+    state: enabled
+- name: mark_abs
+  id: blocks_abs_xx
+  parameters: {type: float, vlen: '1', comment: '', affinity: '', alias: '', maxoutbuf: '0',
+    minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1088, 320]
+    rotation: 0
+    state: enabled
+- name: space_abs
+  id: blocks_abs_xx
+  parameters: {type: float, vlen: '1', comment: '', affinity: '', alias: '', maxoutbuf: '0',
+    minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1268, 380]
+    rotation: 0
+    state: enabled
+- name: mark_env
+  id: blocks_moving_average_xx
+  parameters: {type: float, length: int(samp_rate/4/baud), scale: 1.0/int(samp_rate/4/baud),
+    max_iter: '4000', vlen: '1', comment: '', affinity: '', alias: '', maxoutbuf: '0',
+    minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1448, 200]
+    rotation: 0
+    state: enabled
+- name: space_env
+  id: blocks_moving_average_xx
+  parameters: {type: float, length: int(samp_rate/4/baud), scale: 1.0/int(samp_rate/4/baud),
+    max_iter: '4000', vlen: '1', comment: '', affinity: '', alias: '', maxoutbuf: '0',
+    minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1628, 260]
+    rotation: 0
+    state: enabled
+- name: discrim
+  id: blocks_sub_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1808, 320]
+    rotation: 0
+    state: enabled
+- name: slicer
+  id: blocks_threshold_ff
+  parameters: {low: '-0.02', high: '0.02', init: '0', comment: '', affinity: '', alias: '',
+    maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1988, 380]
+    rotation: 0
+    state: enabled
+- name: level
+  id: blocks_add_const_vxx
+  parameters: {type: float, const: '-0.5', vlen: '1', comment: '', affinity: '', alias: '',
+    maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2168, 200]
+    rotation: 0
+    state: enabled
+- name: gain
+  id: blocks_multiply_const_vxx
+  parameters: {type: float, const: '0.4', vlen: '1', comment: '', affinity: '', alias: '',
+    maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2348, 260]
+    rotation: 0
+    state: enabled
+- name: back_to_48k
+  id: interp_fir_filter_xxx
+  parameters: {type: fff, interp: '4', taps: 'firdes.low_pass(4, samp_rate, 2400,
+      1200)', samp_delay: '0', comment: '', affinity: '', alias: '', maxoutbuf: '0',
+    minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2528, 320]
+    rotation: 0
+    state: enabled
+- name: speaker
+  id: audio_sink
+  parameters: {samp_rate: samp_rate, device_name: '', ok_to_block: 'True', num_inputs: '1',
+    comment: '', affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2708, 380]
+    rotation: 0
+    state: enabled
+connections:
+- [radio_rx, '0', pre_lpf, '0']
+- [pre_lpf, '0', mark_bpf, '0']
+- [mark_bpf, '0', mark_abs, '0']
+- [mark_abs, '0', mark_env, '0']
+- [mark_env, '0', discrim, '0']
+- [pre_lpf, '0', space_bpf, '0']
+- [space_bpf, '0', space_abs, '0']
+- [space_abs, '0', space_env, '0']
+- [space_env, '0', discrim, '1']
+- [discrim, '0', slicer, '0']
+- [slicer, '0', level, '0']
+- [level, '0', gain, '0']
+- [gain, '0', back_to_48k, '0']
+- [back_to_48k, '0', speaker, '0']
+metadata: {file_format: 1, grc_version: 3.10.12.0}

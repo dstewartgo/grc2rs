@@ -1,0 +1,2240 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 44974df5..c1cd0349 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -394,6 +394,7 @@ dependencies = [
+  "embassy-time-queue-utils",
+  "ferrite-app",
+  "ferrite-core",
++ "ferrite-flowgraph",
+  "ferrite-radio",
+  "ferrite-store",
+  "ferrite-ui",
+@@ -438,6 +439,14 @@ dependencies = [
+  "usstv",
+ ]
+ 
++[[package]]
++name = "ferrite-flowgraph"
++version = "0.9.13"
++dependencies = [
++ "ferrite-core",
++ "grrt",
++]
++
+ [[package]]
+ name = "ferrite-fuzzkit"
+ version = "0.9.13"
+@@ -669,6 +678,13 @@ dependencies = [
+  "r-efi",
+ ]
+ 
++[[package]]
++name = "grrt"
++version = "0.1.0"
++dependencies = [
++ "libm",
++]
++
+ [[package]]
+ name = "hash32"
+ version = "0.3.1"
+@@ -752,6 +768,12 @@ dependencies = [
+  "windows-link",
+ ]
+ 
++[[package]]
++name = "libm"
++version = "0.2.16"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
++
+ [[package]]
+ name = "libredox"
+ version = "0.1.25"
+diff --git a/Cargo.toml b/Cargo.toml
+index 616ce509..5e73d342 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,8 +1,8 @@
+ [workspace]
+ resolver = "2"
+-members = ["crates/ferrite-core", "crates/ferrite-ui", "crates/ferrite-app", "crates/ferrite-store", "crates/ferrite-checks", "crates/ferrite-fuzzkit", "crates/ferrite-radio", "firmware", "reader", "restorer", "sim", "sim-web", "drivers/bus", "drivers/bk4829", "drivers/si4732", "drivers/st7789", "drivers/w25q", "drivers/keypad", "drivers/nmea", "digimodes/udsp", "digimodes/ufx25", "digimodes/uafsk", "digimodes/upocsag", "digimodes/udsc", "digimodes/uaprs", "digimodes/usstv"]
++members = ["crates/ferrite-core", "crates/ferrite-flowgraph", "crates/ferrite-ui", "crates/ferrite-app", "crates/ferrite-store", "crates/ferrite-checks", "crates/ferrite-fuzzkit", "crates/ferrite-radio", "firmware", "reader", "restorer", "sim", "sim-web", "drivers/bus", "drivers/bk4829", "drivers/si4732", "drivers/st7789", "drivers/w25q", "drivers/keypad", "drivers/nmea", "digimodes/udsp", "digimodes/ufx25", "digimodes/uafsk", "digimodes/upocsag", "digimodes/udsc", "digimodes/uaprs", "digimodes/usstv"]
+ # Plain `cargo test` / `cargo clippy` cover what runs on the PC; the firmware builds with `cargo fw` (radio only).
+-default-members = ["crates/ferrite-core", "crates/ferrite-ui", "crates/ferrite-app", "crates/ferrite-store", "crates/ferrite-checks", "crates/ferrite-fuzzkit", "crates/ferrite-radio", "sim", "drivers/bus", "drivers/bk4829", "drivers/si4732", "drivers/st7789", "drivers/w25q", "drivers/keypad", "drivers/nmea", "digimodes/udsp", "digimodes/ufx25", "digimodes/uafsk", "digimodes/upocsag", "digimodes/udsc", "digimodes/uaprs", "digimodes/usstv"]
++default-members = ["crates/ferrite-core", "crates/ferrite-flowgraph", "crates/ferrite-ui", "crates/ferrite-app", "crates/ferrite-store", "crates/ferrite-checks", "crates/ferrite-fuzzkit", "crates/ferrite-radio", "sim", "drivers/bus", "drivers/bk4829", "drivers/si4732", "drivers/st7789", "drivers/w25q", "drivers/keypad", "drivers/nmea", "digimodes/udsp", "digimodes/ufx25", "digimodes/uafsk", "digimodes/upocsag", "digimodes/udsc", "digimodes/uaprs", "digimodes/usstv"]
+ 
+ [workspace.package]
+ version = "0.9.13"
+@@ -17,6 +17,7 @@ ferrite-ui = { path = "crates/ferrite-ui" }
+ ferrite-app = { path = "crates/ferrite-app", default-features = false } # the line commands: each user says
+ ferrite-store = { path = "crates/ferrite-store", default-features = false }
+ ferrite-radio = { path = "crates/ferrite-radio" }
++ferrite-flowgraph = { path = "crates/ferrite-flowgraph" }
+ ferrite-fuzzkit = { path = "crates/ferrite-fuzzkit" } # dev-dependency only: the deterministic fuzz tests
+ ufmt = "0.2"
+ embassy-sync = "0.8"
+diff --git a/crates/ferrite-app/Cargo.toml b/crates/ferrite-app/Cargo.toml
+index 1e467e09..383f6c09 100644
+--- a/crates/ferrite-app/Cargo.toml
++++ b/crates/ferrite-app/Cargo.toml
+@@ -20,6 +20,10 @@ bench-extra = ["bench", "ferrite-core/bench-extra"]
+ # them out: `CMD` answers "not in this build", Console uses the records (caps2 RADIO), and the cable has no
+ # terminal (the VT100 pages went Dec 10, 2026), only a line pointing to Console.
+ line-cmds = []
++# Experimental: the smallest ACARS log (nothing fills it: see firmware/Cargo.toml).
++slim = ["ferrite-core/slim"]
++# Experimental: the Text modes screen (MENU 0 3 9): the text of grc2rs's plugins (firmware/Cargo.toml).
++fgtext = []
+ 
+ [dependencies]
+ ufmt.workspace = true
+diff --git a/crates/ferrite-app/src/acars.rs b/crates/ferrite-app/src/acars.rs
+index dde52bd9..14f86269 100644
+--- a/crates/ferrite-app/src/acars.rs
++++ b/crates/ferrite-app/src/acars.rs
+@@ -15,8 +15,8 @@ use ferrite_core::freq::Freq10;
+ /// Messages kept (newest first) and the bytes of text they share, the two messages being joined's text too
+ /// (ACARS-2.4): one joined message of eight blocks ([`ferrite_core::acars::JOIN_MAX`], 1760 characters) with a few
+ /// others. About 3.2 KB of RAM, no more than when two blocks were the most joined (the `log_ram` test).
+-pub const KEEP: usize = 16;
+-pub const POOL: usize = 2400;
++pub const KEEP: usize = if cfg!(feature = "slim") { 1 } else { 16 };
++pub const POOL: usize = if cfg!(feature = "slim") { ferrite_core::acars::JOIN_MAX } else { 2400 };
+ pub type AcarsLog = Log<KEEP, POOL>;
+ 
+ /// ACARS-3: the frequencies ◀▶ step through (10 Hz units), the first the default: 131.550 worldwide, then North
+diff --git a/crates/ferrite-app/src/fgtext.rs b/crates/ferrite-app/src/fgtext.rs
+new file mode 100644
+index 00000000..6725faaf
+--- /dev/null
++++ b/crates/ferrite-app/src/fgtext.rs
+@@ -0,0 +1,212 @@
++//! Experimental (the `fgtext` build): the text a GNU Radio flowgraph decodes from the receive audio, for its screen
++//! ([`crate::screens::fgtext`]). The UI task puts the characters in as the DSP task hands them over.
++
++use crate::data::Data;
++use ferrite_core::layout::{PLUGINS, PLUGIN_LEN, PLUGIN_SLOTS};
++use ferrite_ui::gfx::text4_width;
++use ferrite_ui::text::Buf;
++
++/// Lines on the screen; the oldest goes as a new one starts.
++pub const LINES: usize = 13;
++/// Characters a line holds (its width on the screen ends it sooner: [`WIDTH`]).
++pub const COLS: usize = 36;
++/// A line's width on the screen, pixels.
++pub const WIDTH: i32 = 224;
++
++/// A name's characters: what the status bar holds.
++pub const NAME: usize = 10;
++/// The list's rows: one for each plugin place (an empty one isn't shown).
++pub const ROWS: u16 = PLUGIN_SLOTS as u16;
++
++/// The name of the plugin in place `i`; None: nothing there. It is read from the file's header (`grrt::plugin`'s
++/// format: "FGPL", and at 16 the name); whether the rest is good is seen when it is picked.
++pub fn row(d: &dyn Data, i: u16) -> Option<Buf<NAME>> {
++    let mut h = [0u8; 32];
++    if i >= ROWS || !d.data_read(plugin_addr(i as u8), &mut h) || h[..4] != *b"FGPL" {
++        return None;
++    }
++    let name = &h[16..];
++    let name = &name[..name.iter().position(|&c| c == 0).unwrap_or(name.len()).min(NAME)];
++    if name.is_empty() || !name.iter().all(|c| (b' '..=b'~').contains(c)) {
++        return None;
++    }
++    let mut b = Buf::new();
++    b.set(name);
++    Some(b)
++}
++
++/// Where a plugin's file starts.
++pub const fn plugin_addr(slot: u8) -> u32 {
++    PLUGINS.start + slot as u32 * PLUGIN_LEN
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct FgText {
++    /// The plugin picked, by place; None: none yet, or its file was changed since.
++    slot: Option<u8>,
++    name: Buf<NAME>,
++    /// The screen was opened with none picked: the first one stored is, once the store can be read.
++    pub look: bool,
++    /// Moves on with every pick: the flowgraph starts again, its plugin read again.
++    pub picked: u8,
++    /// Why the plugin picked isn't running (empty: nothing wrong), for the header.
++    pub problem: &'static str,
++    lines: [[u8; COLS]; LINES],
++    len: [u8; LINES],
++    /// The line being written.
++    at: u8,
++    /// Moves on with every change: the screen draws again.
++    pub ver: u16,
++    /// The DSP task's longest frame of the flowgraph, us (of the 8 ms it has), and frames run: for the readback.
++    pub work_us: u32,
++    pub frames: u32,
++}
++
++impl Default for FgText {
++    fn default() -> Self {
++        Self::new()
++    }
++}
++
++impl FgText {
++    pub fn new() -> Self {
++        FgText { slot: None, name: Buf::new(), look: false, picked: 0, problem: "", lines: [[0; COLS]; LINES], len: [0; LINES], at: 0, ver: 0, work_us: 0, frames: 0 }
++    }
++
++    pub fn line(&self, i: usize) -> &[u8] {
++        &self.lines[i][..self.len[i] as usize]
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.len.iter().all(|&n| n == 0)
++    }
++
++    pub fn clear(&mut self) {
++        self.len = [0; LINES];
++        self.at = 0;
++        self.ver = self.ver.wrapping_add(1);
++    }
++
++    pub fn slot(&self) -> Option<u8> {
++        self.slot
++    }
++
++    /// The plugin picked's name (empty: none is).
++    pub fn name(&self) -> &[u8] {
++        self.name.as_bytes()
++    }
++
++    /// The plugin in place `i`, if there is one; its text starts on a line of its own.
++    pub fn pick(&mut self, d: &dyn Data, i: u16) {
++        if let Some(name) = row(d, i) {
++            self.set(Some(i as u8), name);
++        }
++    }
++
++    fn set(&mut self, slot: Option<u8>, name: Buf<NAME>) {
++        (self.slot, self.name, self.problem, self.look) = (slot, name, "", false);
++        self.picked = self.picked.wrapping_add(1);
++        self.put(b'\n');
++        self.ver = self.ver.wrapping_add(1);
++    }
++
++    /// A plugin's file is being written or removed (the link): if it is the one picked, none is.
++    pub fn file_changed(&mut self, slot: u8) {
++        if self.slot == Some(slot) {
++            self.set(None, Buf::new());
++        }
++    }
++
++    fn new_line(&mut self) {
++        if self.at as usize + 1 < LINES {
++            self.at += 1;
++        } else {
++            self.lines.copy_within(1.., 0);
++            self.len.copy_within(1.., 0);
++        }
++        self.len[self.at as usize] = 0;
++    }
++
++    /// One character: a line feed starts a line (not a second blank one), anything unprintable is left out, and a
++    /// word that doesn't fit its line moves to the next whole.
++    pub fn put(&mut self, c: u8) {
++        let i = self.at as usize;
++        let n = self.len[i] as usize;
++        match c {
++            b'\n' if n != 0 => self.new_line(),
++            b' '..=b'~' => {
++                let full = n == COLS || {
++                    let mut t = [0u8; COLS + 1];
++                    t[..n].copy_from_slice(&self.lines[i][..n]);
++                    t[n] = c;
++                    text4_width(&t[..n + 1], &ferrite_ui::assets::UI_12) > WIDTH
++                };
++                if !full {
++                    self.lines[i][n] = c;
++                    self.len[i] += 1;
++                } else if c == b' ' {
++                    self.new_line();
++                } else {
++                    let line = self.lines[i];
++                    let word = line[..n].iter().rposition(|&b| b == b' ').map_or(n, |k| k + 1);
++                    self.len[i] = word as u8;
++                    self.new_line();
++                    let j = self.at as usize;
++                    self.lines[j][..n - word].copy_from_slice(&line[word..n]);
++                    self.lines[j][n - word] = c;
++                    self.len[j] = (n - word + 1) as u8;
++                }
++            }
++            _ => return,
++        }
++        self.ver = self.ver.wrapping_add(1);
++    }
++}
++
++impl crate::App {
++    /// Whether the flowgraph is to run: its screen is up, or under the one up; not in Low Power Mode (the capture
++    /// runs throughout).
++    pub fn fgtext_on(&self) -> bool {
++        let here = |s: &crate::Screen| matches!(s, crate::Screen::FgText(_));
++        !self.low_power() && (here(&self.screen) || self.back.iter().flatten().any(here))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    extern crate std;
++    use super::*;
++    use std::vec::Vec;
++
++    fn put(t: &mut FgText, s: &[u8]) {
++        s.iter().for_each(|&c| t.put(c));
++    }
++
++    #[test]
++    fn wraps_whole_words_within_the_width() {
++        let mut t = FgText::new();
++        put(&mut t, b"THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG");
++        let all: Vec<&[u8]> = (0..LINES).map(|i| t.line(i)).filter(|l| !l.is_empty()).collect();
++        assert!(all.len() >= 2);
++        assert!(all.iter().all(|l| text4_width(l, &ferrite_ui::assets::UI_12) <= WIDTH));
++        let words: Vec<u8> = all.join(&b' ');
++        let words: Vec<&[u8]> = words.split(|&c| c == b' ').filter(|w| !w.is_empty()).collect();
++        assert_eq!(words, b"THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG".split(|&c| c == b' ').collect::<Vec<_>>());
++    }
++
++    #[test]
++    fn any_bytes_keep_every_line_in_bounds_and_the_newest_text() {
++        let mut t = FgText::new();
++        for i in 0..20_000u32 {
++            t.put((i.wrapping_mul(2_654_435_761) >> 24) as u8);
++        }
++        for c in [b'W', b'I', b' ', b'.'] {
++            put(&mut t, &[c; 400]);
++        }
++        assert!((0..LINES).all(|i| t.line(i).len() <= COLS && text4_width(t.line(i), &ferrite_ui::assets::UI_12) <= WIDTH));
++        put(&mut t, b"\n\n\nLAST\nNEW");
++        assert_eq!((t.line(LINES - 2), t.line(LINES - 1)), (&b"LAST"[..], &b"NEW"[..]));
++        t.clear();
++        assert!(t.is_empty());
++    }
++}
+diff --git a/crates/ferrite-app/src/lib.rs b/crates/ferrite-app/src/lib.rs
+index e29893d0..06c8dc22 100644
+--- a/crates/ferrite-app/src/lib.rs
++++ b/crates/ferrite-app/src/lib.rs
+@@ -46,6 +46,8 @@ pub mod sample;
+ pub mod sat;
+ pub mod sstv;
+ pub mod acars;
++#[cfg(feature = "fgtext")]
++pub mod fgtext;
+ pub mod screens;
+ pub mod slotctl;
+ pub mod settings;
+@@ -522,6 +524,8 @@ pub struct App {
+     pub(crate) sat: sat::SatUi,
+     /// SSTV (chapter 27a): the screen's state and a picture coming in or going out.
+     pub sstv: sstv::SstvState,
++    #[cfg(feature = "fgtext")]
++    pub fgtext: fgtext::FgText,
+ }
+ 
+ /// Screens remembered for BACK: menu, group, item and one more.
+@@ -648,6 +652,8 @@ impl App {
+             satd: None,
+             sat: sat::SatUi::new(),
+             sstv: sstv::SstvState::default(),
++            #[cfg(feature = "fgtext")]
++            fgtext: fgtext::FgText::new(),
+         };
+         app.region_steps(); // VFO-18: the region's step on 2 m and 1.25 m (saved slots bring their own)
+         for s in 0..SLOTS as u8 {
+diff --git a/crates/ferrite-app/src/link.rs b/crates/ferrite-app/src/link.rs
+index a50dba14..6860d2c6 100644
+--- a/crates/ferrite-app/src/link.rs
++++ b/crates/ferrite-app/src/link.rs
+@@ -557,6 +557,10 @@ impl Session {
+                 }
+                 _ => Status::BadArg,
+             },
++            #[cfg(feature = "fgtext")]
++            msg::DATA_WRITE if matches!(p.first(), Some(&ferrite_core::link::data::PLUGIN_ERASE | &ferrite_core::link::data::PLUGIN_PROGRAM)) => {
++                plugin_write(app, st, p, &mut o)
++            }
+             msg::DATA_WRITE => {
+                 app.update_checking = false; // UPD-16.2
+                 let (s, stamp) = data_write(st, p, &mut o);
+@@ -1347,6 +1351,38 @@ fn stores_own(addr: u32, len: u32) -> bool {
+     [LAYOUT_HEADER, MIGRATE_MARK].iter().any(|r| (addr as u64) < r.end as u64 && end > r.start as u64)
+ }
+ 
++/// Experimental: a flowgraph plugin's place erased or programmed, the store left running (as a picture's). The one
++/// on the screen is stopped first.
++#[cfg(feature = "fgtext")]
++fn plugin_write<S: ChannelStore>(app: &mut App, st: &S, p: &[u8], o: &mut Out) -> Status {
++    use crate::data::DataWrite;
++    use ferrite_core::layout::{PLUGINS, PLUGIN_LEN, PLUGIN_SLOTS};
++    use ferrite_core::link::data::*;
++    let (slot, w) = match p {
++        [PLUGIN_ERASE, slot] if *slot < PLUGIN_SLOTS => (*slot, DataWrite::Erase(PLUGINS.start + *slot as u32 * PLUGIN_LEN)),
++        [PLUGIN_PROGRAM, slot, a0, a1, bytes @ ..] if *slot < PLUGIN_SLOTS && (1..=PROGRAM_MAX).contains(&bytes.len()) => {
++            let (off, n) = (u16::from_le_bytes([*a0, *a1]) as u32, bytes.len());
++            let end = off + n as u32 - 1;
++            if end >= PLUGIN_LEN || off / PAGE != end / PAGE {
++                return Status::BadArg;
++            }
++            let mut b = [0xFFu8; PROGRAM_MAX];
++            b[..n].copy_from_slice(bytes);
++            (*slot, DataWrite::Program { addr: PLUGINS.start + *slot as u32 * PLUGIN_LEN + off, len: n as u8, bytes: b })
++        }
++        _ => return Status::BadArg,
++    };
++    app.fgtext.file_changed(slot);
++    if st.data().write_failed() {
++        return o.say(b"flash: a write failed");
++    }
++    if st.data().picture_write(w) {
++        Status::Ok
++    } else {
++        Status::Busy
++    }
++}
++
+ /// `DATA_WRITE` (LINK-60): a sector erased, bytes programmed or the header stamped, queued for the store's owner
+ /// (`busy`: its queue is full, or for the stamp anything is still queued or being written: send it again). Never
+ /// calibration or the update area, the header or the migration mark; a program inside one page. True as the second
+diff --git a/crates/ferrite-app/src/link/tests.rs b/crates/ferrite-app/src/link/tests.rs
+index 817cc89e..3c09484c 100644
+--- a/crates/ferrite-app/src/link/tests.rs
++++ b/crates/ferrite-app/src/link/tests.rs
+@@ -2101,6 +2101,24 @@ fn raw_data_shapes_ranges_and_ports() {
+     assert_eq!(bt.ask(msg::DATA_READ, &[READ, 0, 0, 0, 0, 16]).0, Status::NotFound as u8, "reads go on over Bluetooth");
+ }
+ 
++/// Experimental: a plugin's writes stay inside its place, come from the cable only, and need an `fgtext` build: any
++/// other answers `bad argument` and writes nothing.
++#[test]
++fn plugin_writes_need_the_build_that_has_them() {
++    use ferrite_core::link::data::{PLUGIN_ERASE, PLUGIN_PROGRAM};
++    let mut pc = Pc::new(true);
++    let ok = if cfg!(feature = "fgtext") { Status::Busy } else { Status::BadArg }; // busy: no store to queue it
++    assert_eq!(pc.ask(msg::DATA_WRITE, &[PLUGIN_ERASE, 7]).0, ok as u8);
++    assert_eq!(pc.ask(msg::DATA_WRITE, &[PLUGIN_PROGRAM, 7, 0xFF, 0x0F, 1]).0, ok as u8, "its last byte");
++    assert_eq!(pc.ask(msg::DATA_WRITE, &[PLUGIN_ERASE, 8]).0, Status::BadArg as u8, "no such place");
++    assert_eq!(pc.ask(msg::DATA_WRITE, &[PLUGIN_PROGRAM, 0, 0, 0]).0, Status::BadArg as u8, "no bytes");
++    assert_eq!(pc.ask(msg::DATA_WRITE, &[PLUGIN_PROGRAM, 0, 0xFF, 0x0F, 1, 2]).0, Status::BadArg as u8, "past its end");
++    assert_eq!(pc.ask(msg::DATA_WRITE, &[PLUGIN_PROGRAM, 0, 0xFF, 0, 1, 2]).0, Status::BadArg as u8, "across a page");
++    assert_eq!(pc.ask(msg::DATA_WRITE, &[PLUGIN_PROGRAM, 0, 0xFF, 0xFF, 1, 2]).0, Status::BadArg as u8);
++    let mut bt = Pc::new(false);
++    assert_eq!(bt.ask(msg::DATA_WRITE, &[PLUGIN_ERASE, 0]).0, Status::Refused as u8, "never over Bluetooth");
++}
++
+ /// LINK-73, LINK-8, HF-18: `SSB_WRITE`'s shapes are checked before the store is asked: only the known stock patch's
+ /// hash (the radio's question for another, D15, isn't asked over the link), a length the region takes, pieces only
+ /// after a `BEGIN` and only whole records inside its length; `CHECK` says what is held. Bluetooth past the PIN only.
+diff --git a/crates/ferrite-app/src/screens/fgtext.rs b/crates/ferrite-app/src/screens/fgtext.rs
+new file mode 100644
+index 00000000..2e8a1c1d
+--- /dev/null
++++ b/crates/ferrite-app/src/screens/fgtext.rs
+@@ -0,0 +1,157 @@
++//! Experimental (the `fgtext` build): a plugin (◀▶, or MENU for the list) on the active slot's audio, as text (MENU
++//! 0 3 9): a GNU Radio flowgraph for RTTY, CW or the like, written as a file by grc2rs and stored over the cable. It
++//! runs while this screen is open ([`App::fgtext_on`]); the squelch must be open for it to hear anything (SIDE1, the
++//! monitor key, opens it). The text stays until # clears it.
++
++use super::shared::*;
++use super::{lists, Cx, Hints, View};
++use crate::hints;
++use crate::chan::ChannelStore;
++use crate::keys::{KeyEvent, Press};
++use crate::fgtext::{self, LINES, WIDTH};
++use crate::{App, Screen};
++use ferrite_core::keys::Key;
++use ferrite_core::msg::{LiveAll, ModeLive};
++use ferrite_ui::assets::*;
++use ferrite_ui::gfx::*;
++use ferrite_ui::panel::Panel;
++use ferrite_ui::text::Buf;
++use ferrite_ui::widgets as w;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++pub struct FgScreen {
++    /// The list over the text, and its row.
++    pub list: Option<u16>,
++}
++
++crate::screens::shared::mix_fields!(FgScreen { list });
++
++/// One step (◀▶, ▲▼, the knob) from row `from`, wrapping, past the empty places.
++fn step(st: &impl ChannelStore, from: u16, d: i32) -> u16 {
++    lists::Cursor { sel: from, top: 0 }.step(d, fgtext::ROWS, fgtext::ROWS, &|i| fgtext::row(st.data(), i).is_some()).sel
++}
++
++/// The same from the plugin picked; from none, the first or the last.
++fn beside(app: &App, st: &impl ChannelStore, d: i32) -> u16 {
++    step(st, app.fgtext.slot().map_or(if d > 0 { fgtext::ROWS - 1 } else { 0 }, u16::from), d)
++}
++
++const TOP: i32 = lists::HEAD_Y + 25;
++const STEP: i32 = 19;
++
++/// What the header says of the receiver.
++pub(crate) fn state(app: &App, live: &LiveAll) -> &'static str {
++    if app.low_power() {
++        "Off in Low Power Mode"
++    } else if app.fgtext.slot().is_none() {
++        "No plugin picked"
++    } else if !app.fgtext.problem.is_empty() {
++        app.fgtext.problem
++    } else if matches!(live.mode, ModeLive::Off) && !live.slots[app.active() as usize].squelch_open {
++        "Squelch closed"
++    } else {
++        "Listening"
++    }
++}
++
++impl View for FgScreen {
++    fn name(self) -> &'static str {
++        "Text modes"
++    }
++
++    fn title(self, app: &App, b: &mut Buf<10>) {
++        b.set(if self.list.is_some() || app.fgtext.slot().is_none() { b"Text modes" } else { app.fgtext.name() });
++    }
++
++    fn own_arrows(self) -> bool {
++        self.list.is_none()
++    }
++
++    fn key(self, app: &mut App, e: KeyEvent, st: &impl ChannelStore) {
++        if let Some(sel) = self.list {
++            match (e.key, e.press) {
++                (Key::Up | Key::Down, Press::Short | Press::Repeat) => self.knob(app, if e.key == Key::Up { -1 } else { 1 }, st),
++                (Key::Menu, Press::Short) => {
++                    app.fgtext.pick(st.data(), sel);
++                    app.screen = Screen::FgText(FgScreen { list: None });
++                }
++                (Key::Exit, Press::Short) => app.screen = Screen::FgText(FgScreen { list: None }),
++                _ => {}
++            }
++            return;
++        }
++        match (e.key, e.press) {
++            (Key::Left | Key::Right, Press::Short) => {
++                let to = beside(app, st, if e.key == Key::Left { -1 } else { 1 });
++                app.fgtext.pick(st.data(), to);
++            }
++            (Key::Menu, Press::Short) => {
++                let sel = app.fgtext.slot().map_or_else(|| beside(app, st, 1), u16::from);
++                app.screen = Screen::FgText(FgScreen { list: Some(sel) });
++            }
++            (Key::Hash, Press::Short) => app.fgtext.clear(),
++            (Key::Exit, Press::Short) => app.back(),
++            _ => {}
++        }
++    }
++
++    fn knob(self, app: &mut App, d: i32, st: &impl ChannelStore) {
++        if let Some(sel) = self.list {
++            app.screen = Screen::FgText(FgScreen { list: Some(step(st, sel, d)) });
++        }
++    }
++
++    fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
++        app.page(lcd, self.list.is_some());
++        if let Some(sel) = self.list {
++            let d = cx.store.data();
++            if !app.gate((self, d.version())) {
++                return;
++            }
++            let mut rows = 0;
++            for i in 0..fgtext::ROWS {
++                if let Some(name) = fgtext::row(d, i) {
++                    // its place, as the PC tool counts them
++                    app.row1(lcd, rows, name.as_bytes(), &[b'1' + i as u8], app.fgtext.slot() == Some(i as u8), i == sel, false);
++                    rows += 1;
++                }
++            }
++            app.list_head(lcd, b"Pick a plugin", b"");
++            app.rows_end(lcd, rows, fgtext::ROWS, lists::ROW1_H);
++            if rows == 0 {
++                app.empty(lcd, b"No plugins yet", b"Send them from the PC");
++            }
++            return;
++        }
++        if app.fgtext.look {
++            app.fgtext.look = false;
++            let first = beside(app, cx.store, 1);
++            app.fgtext.pick(cx.store.data(), first);
++        }
++        let said = state(app, cx.live);
++        // over HF mode, its frequency: the flowgraph hears whatever receiver is on
++        let f = if let ModeLive::Hf { freq, .. } = cx.live.mode { freq } else { cx.live.slots[app.active() as usize].freq };
++        if app.dirty(R_TOP, Mix::new().h(&f).h(&said).get()) {
++            let mut b = Buf::<16>::new();
++            lists::mhz_text(f, &mut b);
++            lists::head_at(lcd, lists::HEAD_Y, b.as_bytes(), said.as_bytes());
++        }
++        let empty = app.fgtext.is_empty();
++        for i in 0..LINES {
++            let mut t = Buf::<{ crate::fgtext::COLS }>::new();
++            t.push(if empty && i == 0 { b"No text yet" } else { app.fgtext.line(i) });
++            if app.dirty(R_ROW + i, Mix::new().h(&t.as_bytes()).h(&empty).get()) {
++                let y = TOP + i as i32 * STEP;
++                w::field(lcd, 8, WIDTH, y, y + STEP - 1, y + 14, t.as_bytes(), &w::st(&UI_12, if empty { DIM } else { TEXT }, BG, Align::Left));
++            }
++        }
++    }
++
++    fn hints(self, _: &App) -> Hints {
++        if self.list.is_some() {
++            hints!("OK" "Pick", "BACK" "Back")
++        } else {
++            hints!("MENU" "List", "#" "Clear", "SIDE1" "Monitor")
++        }
++    }
++}
+diff --git a/crates/ferrite-app/src/screens/groups.rs b/crates/ferrite-app/src/screens/groups.rs
+index 2213f1ef..2cf2a7e7 100644
+--- a/crates/ferrite-app/src/screens/groups.rs
++++ b/crates/ferrite-app/src/screens/groups.rs
+@@ -79,6 +79,21 @@ macro_rules! items {
+     };
+ }
+ 
++/// The text flowgraphs' item (experimental). Its help is in the image, not the text pack: the pack on the radio stays
++/// the release's.
++#[cfg(feature = "fgtext")]
++macro_rules! text_modes {
++    () => {
++        "Text modes||Plugins: RTTY, CW and more, as text.\0"
++    };
++}
++#[cfg(not(feature = "fgtext"))]
++macro_rules! text_modes {
++    () => {
++        ""
++    };
++}
++
+ /// TERM-28: the cable log's item, in bench builds only.
+ #[cfg(feature = "bench")]
+ macro_rules! cable_log {
+@@ -159,7 +174,8 @@ const G3: Items = items!(
+     "Tone search||", txtc!("Find the CTCSS or DCS in use."),
+     "Satellites||", txtc!("Passes, pointing and Doppler for FM satellites."),
+     "SSTV||", txtc!("Receive and send pictures."),
+-    "ACARS||", txtc!("Aircraft data messages (on trial)."),
++    "ACARS||", txtc!("Aircraft data messages (on trial).");
++    text_modes!()
+ );
+ const G4: Items = items!(
+     "Event log||", txtc!("Every decode and alert."),
+diff --git a/crates/ferrite-app/src/screens/mod.rs b/crates/ferrite-app/src/screens/mod.rs
+index e5bb5173..85239982 100644
+--- a/crates/ferrite-app/src/screens/mod.rs
++++ b/crates/ferrite-app/src/screens/mod.rs
+@@ -47,6 +47,8 @@ macro_rules! redraw_box {
+ }
+ 
+ pub mod acars;
++#[cfg(feature = "fgtext")]
++pub mod fgtext;
+ pub mod activity;
+ pub mod advanced;
+ pub mod alert;
+@@ -195,6 +197,9 @@ pub enum Screen {
+     Sstv(sstv::Sstv),
+     /// ACARS messages (chapter 27b, on trial).
+     Acars(acars::Acars),
++    /// The text plugins (experimental).
++    #[cfg(feature = "fgtext")]
++    FgText(fgtext::FgScreen),
+ }
+ 
+ /// Runs `$e` with `$s` bound to the screen's state: the one place that lists every variant.
+@@ -260,6 +265,8 @@ macro_rules! each {
+             Screen::Sat($s) => $e,
+             Screen::Sstv($s) => $e,
+             Screen::Acars($s) => $e,
++            #[cfg(feature = "fgtext")]
++            Screen::FgText($s) => $e,
+         }
+     };
+ }
+diff --git a/crates/ferrite-app/src/screens/nav.rs b/crates/ferrite-app/src/screens/nav.rs
+index 81a5f8f4..257b3bc3 100644
+--- a/crates/ferrite-app/src/screens/nav.rs
++++ b/crates/ferrite-app/src/screens/nav.rs
+@@ -116,6 +116,9 @@ pub enum Dest {
+     Sstv,
+     /// B26: ACARS messages (MENU 0 3 8; on trial).
+     Acars,
++    /// The text plugins (MENU 0 3 9; experimental).
++    #[cfg(feature = "fgtext")]
++    TextModes,
+     /// B15: frequency counter (MENU 0 3 2).
+     Counter,
+     /// B17: an alert (SAME, DSC distress).
+@@ -258,6 +261,8 @@ impl Dest {
+             Satellites => ("Satellites", "28a", "B22"),
+             Sstv => ("SSTV", "27a", "B25"),
+             Acars => ("ACARS", "27b", "B26"),
++            #[cfg(feature = "fgtext")]
++            TextModes => ("Text modes", "-", "-"),
+             Counter => ("Frequency counter", "22", "B15"),
+             Alert => ("Alert", "23", "B17"),
+             Crossband => ("Crossband repeater", "19", "B18"),
+@@ -336,7 +341,7 @@ impl Dest {
+ }
+ 
+ /// Every destination once (groups and lists by one example each), for tests and the screen inventory.
+-pub const ALL: [Dest; 74] = {
++pub const ALL: [Dest; 74 + cfg!(feature = "fgtext") as usize] = {
+     use Dest::*;
+     [
+         Entry(1), ChannelEdit, Value(Item::Squelch), Tones, Text(super::text::TextFor::Callsign), PositionEntry, SaveChannel, AddRepeater, RangePreset,
+@@ -347,12 +352,14 @@ pub const ALL: [Dest; 74] = {
+         Advanced, Group(5), Sub(9, 1), Status, About, Calibration, KeyTest, AdvSquelch, SsbConfirm, SsbPatch,
+         LinkStatus, WriteProgress, PowerOff, EmptyBattery, Mailbox,
+         Group(1), Sub(4, 2), Value(Item::Power), FinishUpdate, Satellites, AutoReply, Sstv, Acars, AprsTraffic, SmartBeacon,
++        #[cfg(feature = "fgtext")]
++        TextModes,
+     ]
+ };
+ 
+ /// MENU 0 paths that open a screen or a third-level list (manual Appendix A). Every other path
+ /// is a plain value, edited in its group's list.
+-pub const MENU0: [(&[u8], Dest); 60] = [
++pub const MENU0: [(&[u8], Dest); 60 + cfg!(feature = "fgtext") as usize] = [
+     (&[1, 6], Dest::Sub(1, 6)),
+     (&[1, 4], Dest::RangePresets),
+     (&[1, 5], Dest::SkipList),
+@@ -369,6 +376,8 @@ pub const MENU0: [(&[u8], Dest); 60] = [
+     (&[3, 6], Dest::Satellites), // SAT-1
+     (&[3, 7], Dest::Sstv), // SSTV-1
+     (&[3, 8], Dest::Acars), // ACARS-1
++    #[cfg(feature = "fgtext")]
++    (&[3, 9], Dest::TextModes),
+     (&[4, 1], Dest::EventLog),
+     (&[4, 2], Dest::Sub(4, 2)),
+     (&[4, 2, 1], Dest::Pages), // DEC-22
+@@ -512,6 +521,11 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
+         Dest::Satellites => sat::open(app),
+         Dest::Sstv => super::sstv::open(app),
+         Dest::Acars => super::acars::open(app),
++        #[cfg(feature = "fgtext")]
++        Dest::TextModes => {
++            app.fgtext.look = app.fgtext.slot().is_none();
++            Screen::FgText(super::fgtext::FgScreen { list: None })
++        }
+         Dest::Alert => Screen::Alert(super::alert::Alert { silenced: false }),
+         // Every destination has its own screen now; a new one shows the placeholder until it is built.
+         #[allow(unreachable_patterns)]
+diff --git a/crates/ferrite-app/src/tests.rs b/crates/ferrite-app/src/tests.rs
+index 3d9c5124..29ff0aa1 100644
+--- a/crates/ferrite-app/src/tests.rs
++++ b/crates/ferrite-app/src/tests.rs
+@@ -181,7 +181,7 @@ fn ram_is_small() {
+     // to 2456; the channel last used in the 8 most recent zones (CHAN-11.1: 6 bytes each), to 2504; the inbox's
+     // pages counted once per data version (INBOX-6.2: 8 bytes), to 2512; the APRS settings' 70 cm frequency
+     // (APRS-15.4: 2 bytes) and smart beaconing's preset and values (APRS-24.2: 8 bytes), 16 with padding, to 2528
+-    assert!(n <= 2528, "App is {n} bytes");
++    assert!(n <= 2528 + if cfg!(feature = "fgtext") { 552 } else { 0 }, "App is {n} bytes");
+     let s = core::mem::size_of::<crate::settings::Settings>();
+     std::println!("Settings: {s} bytes");
+     assert!(s <= 512, "Settings is {s} bytes");
+@@ -726,10 +726,12 @@ fn every_destination_draws() {
+         }
+     }
+     let ids: std::collections::BTreeSet<_> = ALL.iter().map(|d| d.info().2).collect();
+-    assert_eq!(ids.len(), 70, "one inventory ID per destination ((P1 talk permit: TONE-21; B26 ACARS: decision 454; B25 SSTV: decision 403; B11 FM broadcast: decision 352; groups and lists share D3; B16 weather radio removed: decision 63; C7 sensor reader: decision 75; D18-D20 approvals: decision 104; C5a contacts: decision 226; C3a sent beacons: APRS-53; C3b traffic: APRS-59; C19 FM presets: decision 258; D25 finish the update: decision 333; B22 satellites: chapter 28a; A16b auto reply: APRS-57; A16c smart beacon: APRS-24.2)");
++    assert_eq!(ids.len(), 70 + cfg!(feature = "fgtext") as usize, "one inventory ID per destination ((P1 talk permit: TONE-21; B26 ACARS: decision 454; B25 SSTV: decision 403; B11 FM broadcast: decision 352; groups and lists share D3; B16 weather radio removed: decision 63; C7 sensor reader: decision 75; D18-D20 approvals: decision 104; C5a contacts: decision 226; C3a sent beacons: APRS-53; C3b traffic: APRS-59; C19 FM presets: decision 258; D25 finish the update: decision 333; B22 satellites: chapter 28a; A16b auto reply: APRS-57; A16c smart beacon: APRS-24.2)");
+ }
+ 
+ mod group_a;
++#[cfg(feature = "fgtext")]
++mod fgtext;
+ mod watch_heard;
+ mod ports;
+ mod sound_vox;
+diff --git a/crates/ferrite-app/src/tests/fgtext.rs b/crates/ferrite-app/src/tests/fgtext.rs
+new file mode 100644
+index 00000000..f63b8988
+--- /dev/null
++++ b/crates/ferrite-app/src/tests/fgtext.rs
+@@ -0,0 +1,216 @@
++//! The `fgtext` build (experimental): the text screen of a GNU Radio flowgraph, MENU 0 3 9.
++
++use super::*;
++use std::string::String;
++use crate::chan::{Channel, ChannelStore, Name, ZoneId};
++use crate::data::Data;
++use crate::fgtext::plugin_addr;
++use crate::screens::nav::{Dest, MENU0};
++use ferrite_core::layout::PLUGIN_LEN;
++
++const SAMPLE: &[u8] = b"\nCQ CQ CQ DE N0CALL N0CALL N0CALL PSE K\n\nN0CALL DE W1AW W1AW\nGE OM TNX FER CALL UR RST 599 599 IN NEWINGTON CT. NAME IS HIRAM HIRAM. HOW COPY? N0CALL DE W1AW KN\n";
++
++/// Plugins by place; "" is an empty one.
++struct Places([&'static str; 8]);
++
++impl Data for Places {
++    fn data_read(&self, addr: u32, buf: &mut [u8]) -> bool {
++        buf.fill(0xFF);
++        let i = (addr - plugin_addr(0)) / PLUGIN_LEN;
++        let name = self.0[i as usize].as_bytes();
++        if addr == plugin_addr(i as u8) && !name.is_empty() {
++            buf[..4].copy_from_slice(b"FGPL");
++            buf[16..32].fill(0);
++            buf[16..16 + name.len()].copy_from_slice(name);
++        }
++        true
++    }
++}
++
++struct Plugins(Table<'static>, Places);
++
++impl ChannelStore for Plugins {
++    fn zones(&self) -> ZoneId {
++        self.0.zones()
++    }
++    fn zone_name(&self, z: ZoneId) -> Option<Name> {
++        self.0.zone_name(z)
++    }
++    fn zone_len(&self, z: ZoneId) -> u16 {
++        self.0.zone_len(z)
++    }
++    fn zone_at(&self, z: ZoneId, i: u16) -> Option<Channel> {
++        self.0.zone_at(z, i)
++    }
++    fn count(&self) -> u16 {
++        self.0.count()
++    }
++    fn by_num(&self, n: u16) -> Option<(Channel, u16)> {
++        self.0.by_num(n)
++    }
++    fn data(&self) -> &dyn Data {
++        &self.1
++    }
++}
++
++const NONE: [&str; 8] = [""; 8];
++/// Two, with empty places before, between and after them.
++const TWO: [&str; 8] = ["", "RTTY", "", "", "CW", "", "", ""];
++
++fn with(p: [&'static str; 8]) -> Plugins {
++    Plugins(store(), Places(p))
++}
++
++fn tap(t: &mut T, k: Key, s: &Plugins) {
++    t.app.key_down(k, t.t, s);
++    t.app.key_up(k, t.t + 50, s);
++    t.t += 100;
++    t.app.tick(t.t, &t.live, s);
++}
++
++fn draw(t: &mut T, fb: &mut FrameBuffer, s: &Plugins) {
++    t.app.render(fb, &t.live, &Device::default(), s);
++}
++
++fn lines(t: &T, s: &Plugins, open: bool) -> Vec<String> {
++    let (mut l, mut live) = (crate::term::cmd::Line::new(), LiveAll::default());
++    live.slots[0].squelch_open = open;
++    live.slots[0].freq = 14_461_000;
++    (0..).map_while(|i| crate::uistate::line(&t.app, s, &Device::default(), &live, i, &mut l).then(|| String::from_utf8_lossy(l.as_bytes()).into_owned())).collect()
++}
++
++/// It runs the flowgraph only while its screen is up (or under another), and keeps its text after.
++#[test]
++fn the_flowgraph_runs_with_its_screen() {
++    let mut t = T::new();
++    assert!(MENU0.iter().any(|&(p, d)| p == [3, 9] && d == Dest::TextModes));
++    assert!(!t.app.fgtext_on());
++    t.open(Dest::TextModes);
++    assert!(t.app.fgtext_on());
++    SAMPLE.iter().for_each(|&c| t.app.fgtext.put(c));
++    t.app.open(Dest::Status);
++    assert!(t.app.fgtext_on(), "a screen over it");
++    t.tap(Key::Exit);
++    assert!(matches!(t.app.screen(), Screen::FgText(_)));
++    t.tap(Key::Exit);
++    assert!(!t.app.fgtext_on() && !t.app.fgtext.is_empty());
++    t.open(Dest::TextModes);
++    t.tap(Key::Hash);
++    assert!(t.app.fgtext.is_empty(), "# clears");
++}
++
++/// The text is drawn and in the readback; `FG_PPM=path` also writes the screen as a picture.
++#[test]
++fn the_text_is_drawn() {
++    let (mut t, mut fb, s) = (T::new(), FrameBuffer::new(), with(TWO));
++    t.open(Dest::TextModes);
++    draw(&mut t, &mut fb, &s);
++    let before = fb.px.clone();
++    SAMPLE.iter().for_each(|&c| t.app.fgtext.put(c));
++    draw(&mut t, &mut fb, &s);
++    assert!(fb.px != before);
++    let l = lines(&t, &s, false);
++    assert!(l.iter().any(|l| l.starts_with("fgtext mode=\"RTTY\" state=\"Squelch closed\"")), "{l:?}");
++    assert!(lines(&t, &s, true).iter().any(|l| l.starts_with("fgtext mode=\"RTTY\" state=\"Listening\"")));
++    assert!(l.iter().any(|l| l.contains("N0CALL DE W1AW W1AW")), "{l:?}");
++    if let Ok(p) = std::env::var("FG_PPM") {
++        let mut o = std::format!("P6 240 320 255\n").into_bytes();
++        for &p in &fb.px {
++            o.extend([(p >> 11) as u8 * 8, (p >> 5 & 63) as u8 * 4, (p & 31) as u8 * 8]);
++        }
++        std::fs::write(p, o).unwrap();
++    }
++}
++
++/// Opened with none picked, it picks the first stored; ◀▶ step through them past the empty places, round the ends. The
++/// text stays, the new one's on its own line; a plugin picked before stays picked.
++#[test]
++fn opening_picks_the_first_and_arrows_step() {
++    let (mut t, mut fb, s) = (T::new(), FrameBuffer::new(), with(TWO));
++    t.open(Dest::TextModes);
++    draw(&mut t, &mut fb, &s);
++    assert_eq!((t.app.fgtext.slot(), t.app.fgtext.name()), (Some(1), &b"RTTY"[..]));
++    b"AB".iter().for_each(|&c| t.app.fgtext.put(c));
++    tap(&mut t, Key::Right, &s);
++    assert_eq!(t.app.fgtext.slot(), Some(4));
++    t.app.fgtext.put(b'C');
++    assert_eq!((t.app.fgtext.line(0), t.app.fgtext.line(1)), (&b"AB"[..], &b"C"[..]));
++    assert!(lines(&t, &s, true).iter().any(|l| l.starts_with("fgtext mode=\"CW\"")));
++    tap(&mut t, Key::Right, &s);
++    assert_eq!(t.app.fgtext.slot(), Some(1), "round the end");
++    tap(&mut t, Key::Left, &s);
++    assert_eq!(t.app.fgtext.slot(), Some(4));
++    tap(&mut t, Key::Exit, &s);
++    t.open(Dest::TextModes);
++    draw(&mut t, &mut fb, &s);
++    assert_eq!(t.app.fgtext.slot(), Some(4));
++}
++
++/// MENU lists them with their places: ▲▼ select, OK picks, BACK leaves the one picked as it was.
++#[test]
++fn the_list_picks_a_plugin() {
++    let (mut t, mut fb, s) = (T::new(), FrameBuffer::new(), with(TWO));
++    t.open(Dest::TextModes);
++    draw(&mut t, &mut fb, &s);
++    let text = fb.px.clone();
++    tap(&mut t, Key::Menu, &s);
++    draw(&mut t, &mut fb, &s);
++    assert!(fb.px != text);
++    assert!(t.app.fgtext_on(), "it runs on under the list");
++    let l = lines(&t, &s, true);
++    assert!(l.iter().any(|l| l.contains("RTTY")) && l.iter().any(|l| l.contains("CW")), "{l:?}");
++    tap(&mut t, Key::Down, &s);
++    tap(&mut t, Key::Exit, &s);
++    assert_eq!(t.app.fgtext.slot(), Some(1));
++    tap(&mut t, Key::Menu, &s);
++    tap(&mut t, Key::Down, &s);
++    tap(&mut t, Key::Menu, &s);
++    assert_eq!(t.app.fgtext.slot(), Some(4));
++    assert!(matches!(t.app.screen(), Screen::FgText(s) if s.list.is_none()));
++}
++
++/// With none stored the screen and the list say so and no key picks one; the one picked, changed over the link, isn't
++/// picked any more, and another's change leaves it.
++#[test]
++fn none_stored_or_changed_under_it() {
++    let (mut t, mut fb, s) = (T::new(), FrameBuffer::new(), with(NONE));
++    t.open(Dest::TextModes);
++    draw(&mut t, &mut fb, &s);
++    for k in [Key::Right, Key::Left, Key::Menu, Key::Down, Key::Up] {
++        tap(&mut t, k, &s);
++        draw(&mut t, &mut fb, &s);
++    }
++    assert!(matches!(t.app.screen(), Screen::FgText(s) if s.list.is_some()));
++    tap(&mut t, Key::Menu, &s);
++    assert_eq!(t.app.fgtext.slot(), None);
++    assert!(lines(&t, &s, true).iter().any(|l| l.starts_with("fgtext mode=\"\" state=\"No plugin picked\"")));
++    let s = with(TWO);
++    tap(&mut t, Key::Left, &s);
++    assert_eq!(t.app.fgtext.slot(), Some(4), "from none, the last");
++    t.app.fgtext.file_changed(1);
++    assert_eq!(t.app.fgtext.slot(), Some(4));
++    t.app.fgtext.file_changed(4);
++    draw(&mut t, &mut fb, &s);
++    assert_eq!(t.app.fgtext.slot(), None);
++}
++
++/// From HF mode (hold MENU, then 0 3 9) the receiver stays on HF, so CW on the HF bands can be read; BACK returns.
++#[test]
++fn over_hf_mode_the_receiver_stays_on_hf() {
++    use crate::screens::activity::Mode;
++    let mut t = T::new();
++    t.open(Dest::HfMode);
++    let cmds = t.cmds();
++    assert!(cmds.iter().any(|c| matches!(c, RadioCmd::Hf { on: true, .. })));
++    t.live.mode = ferrite_core::msg::ModeLive::Hf { freq: 1_405_000, rssi: -70, snr: 20, si4732: true, loading: 255 };
++    t.hold(Key::Menu);
++    for k in [0, 3, 9] {
++        t.tap(Key::Digit(k));
++    }
++    assert!(matches!(t.app.screen(), Screen::FgText(_)), "{:?}", t.app.screen());
++    assert_eq!(t.app.radio.mode, Mode::Hf);
++    assert!(t.app.fgtext_on());
++    assert!(!t.cmds().iter().any(|c| matches!(c, RadioCmd::Hf { on: false, .. })), "HF mode isn't left");
++    draw(&mut t, &mut FrameBuffer::new(), &with(TWO));
++    assert_eq!(crate::screens::fgtext::state(&t.app, &t.live), "Listening");
++}
+diff --git a/crates/ferrite-app/src/uistate.rs b/crates/ferrite-app/src/uistate.rs
+index 2e0b8d59..921ad652 100644
+--- a/crates/ferrite-app/src/uistate.rs
++++ b/crates/ferrite-app/src/uistate.rs
+@@ -774,6 +774,32 @@ fn body<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
+         Screen::Sat(s) => sat_lines(app, &s, d),
+         Screen::Sstv(s) => sstv_lines(app, cx, &s, d),
+         Screen::Acars(a) => acars_lines(app, cx, &a, d),
++        #[cfg(feature = "fgtext")]
++        Screen::FgText(s) if s.list.is_some() => {
++            let mut n = 0;
++            for i in 0..crate::fgtext::ROWS {
++                if let Some(name) = crate::fgtext::row(cx.store.data(), i) {
++                    n += 1;
++                    row(d, n, name.as_bytes(), &[b'1' + i as u8], s.list == Some(i), app.fgtext.slot() == Some(i as u8), false);
++                }
++            }
++        }
++        #[cfg(feature = "fgtext")]
++        Screen::FgText(_) => {
++            if let Some(l) = d.ln() {
++                l.push(b"fgtext");
++                kq(l, "mode", app.fgtext.name());
++                kq(l, "state", screens::fgtext::state(app, cx.live).as_bytes());
++                kn(l, "frames", app.fgtext.frames);
++                kn(l, "work_us", app.fgtext.work_us);
++            }
++            for i in 0..crate::fgtext::LINES {
++                let t = app.fgtext.line(i);
++                if !t.is_empty() {
++                    row(d, i as u8 + 1, b"text", t, false, false, false);
++                }
++            }
++        }
+         Screen::Pin(p) => {
+             // PIN-2, PIN-3: the heading, a star per digit typed (never the digits), the wait or attempts left
+             if let Some(l) = d.ln() {
+@@ -1511,6 +1537,8 @@ pub fn id(s: Screen) -> &'static str {
+         Screen::Tones(_) => "Tones",
+         Screen::Sstv(_) => "Sstv",
+         Screen::Acars(_) => "Acars",
++        #[cfg(feature = "fgtext")]
++        Screen::FgText(_) => "TextModes",
+         Screen::Text(_) => "Text",
+         Screen::Save(_) => "Save",
+         Screen::Confirm(_) => "Confirm",
+diff --git a/crates/ferrite-core/Cargo.toml b/crates/ferrite-core/Cargo.toml
+index c1505ca2..53da4dd1 100644
+--- a/crates/ferrite-core/Cargo.toml
++++ b/crates/ferrite-core/Cargo.toml
+@@ -14,6 +14,8 @@ bench = []
+ # TERM-38.1: the bench tests no tool calls (`fsk`, `synthfsk`): their requests and answers. Off in the
+ # tx-bench image (it has to fit in 948 KB, ferrite#523); on in the simulator's bench build and the host tests.
+ bench-extra = ["bench"]
++# Experimental: no SSTV or ACARS decoder in the slot, for RAM and stack (see firmware/Cargo.toml).
++slim = []
+ 
+ [dependencies]
+ uafsk.workspace = true
+diff --git a/crates/ferrite-core/src/decoders.rs b/crates/ferrite-core/src/decoders.rs
+index 936f74fd..28dd4c7a 100644
+--- a/crates/ferrite-core/src/decoders.rs
++++ b/crates/ferrite-core/src/decoders.rs
+@@ -20,8 +20,10 @@ pub enum Decoder {
+     /// Marine DSC, channel 70.
+     Dsc(Dsc),
+     /// SSTV pictures (chapter 27a), while the SSTV screen is open.
++    #[cfg(not(feature = "slim"))]
+     Sstv(usstv::Decoder),
+     /// ACARS (ACARS-11), while the ACARS screen is open and the radio tuned for it.
++    #[cfg(not(feature = "slim"))]
+     Acars(crate::acarsrx::Demod),
+ }
+ 
+@@ -51,8 +53,10 @@ pub enum Found<'a> {
+ }
+ 
+ /// The SSTV decoder's lines, to the slot's caller.
++#[cfg(not(feature = "slim"))]
+ struct SstvOut<'f, F: FnMut(Found)>(&'f mut F);
+ 
++#[cfg(not(feature = "slim"))]
+ impl<F: FnMut(Found)> usstv::Sink for SstvOut<'_, F> {
+     fn start(&mut self, mode: &'static usstv::Mode) {
+         (self.0)(Found::SstvStart(mode.vis));
+@@ -75,6 +79,7 @@ impl Decoder {
+         Decoder::Dsc(Dsc::new(uafsk::fsk::Config::new(RATE_HZ)))
+     }
+ 
++    #[cfg(not(feature = "slim"))]
+     pub fn sstv() -> Self {
+         Decoder::Sstv(usstv::Decoder::new(RATE_HZ))
+     }
+@@ -82,7 +87,9 @@ impl Decoder {
+     /// Which screen has the slot now.
+     pub fn claim(&self) -> Claim {
+         match self {
++            #[cfg(not(feature = "slim"))]
+             Decoder::Sstv(_) => Claim::Sstv,
++            #[cfg(not(feature = "slim"))]
+             Decoder::Acars(_) => Claim::Acars,
+             _ => Claim::None,
+         }
+@@ -100,8 +107,12 @@ impl Decoder {
+         // ferrite#73: each kind built in a frame of its own, as large as that decoder: one frame for all held SSTV's
+         // 11 KB for any change, APRS's on or off too, on top of whatever the DSP task's interrupt preempted.
+         match (claim, kind) {
++            #[cfg(not(feature = "slim"))]
+             (Claim::Sstv, _) => set_sstv(self),
++            #[cfg(not(feature = "slim"))]
+             (Claim::Acars, _) => set_acars(self),
++            #[cfg(feature = "slim")]
++            (Claim::Sstv | Claim::Acars, _) => {}
+             (Claim::None, DecoderKind::Off) => {}
+             (Claim::None, DecoderKind::Afsk) => set_afsk(self),
+             (Claim::None, DecoderKind::Dsc) => set_dsc(self),
+@@ -109,6 +120,7 @@ impl Decoder {
+     }
+ 
+     /// SSTV-2.5: a mode started by hand (its VIS code; 0 stops the picture being received).
++    #[cfg(not(feature = "slim"))]
+     pub fn sstv_force(&mut self, vis: u8, mut found: impl FnMut(Found)) {
+         if let Decoder::Sstv(d) = self {
+             let mut out = SstvOut(&mut found);
+@@ -119,6 +131,9 @@ impl Decoder {
+         }
+     }
+ 
++    #[cfg(feature = "slim")]
++    pub fn sstv_force(&mut self, _vis: u8, _found: impl FnMut(Found)) {}
++
+     /// The AFSK demodulator's carrier detect: 1200-baud data heard now (APRS-56.4); false for the others.
+     pub fn busy(&self) -> bool {
+         matches!(self, Decoder::Afsk(d) if d.busy())
+@@ -133,17 +148,21 @@ impl Decoder {
+             Decoder::Off => {}
+             Decoder::Afsk(d) => push_afsk(d, block, &mut found),
+             Decoder::Dsc(d) => push_dsc(d, block, &mut found),
++            #[cfg(not(feature = "slim"))]
+             Decoder::Sstv(d) => push_sstv(d, block, &mut found),
++            #[cfg(not(feature = "slim"))]
+             Decoder::Acars(d) => push_acars(d, block, &mut found),
+         }
+     }
+ }
+ 
++#[cfg(not(feature = "slim"))]
+ #[inline(never)]
+ fn set_sstv(d: &mut Decoder) {
+     *d = Decoder::sstv();
+ }
+ 
++#[cfg(not(feature = "slim"))]
+ #[inline(never)]
+ fn set_acars(d: &mut Decoder) {
+     *d = Decoder::Acars(crate::acarsrx::Demod::new(RATE_HZ));
+@@ -178,11 +197,13 @@ fn push_dsc<F: FnMut(Found)>(d: &mut Dsc, block: &[i16], found: &mut F) {
+     block.iter().for_each(|&x| d.push(x, |c| found(Found::Call(c))));
+ }
+ 
++#[cfg(not(feature = "slim"))]
+ #[inline(never)]
+ fn push_sstv<F: FnMut(Found)>(d: &mut usstv::Decoder, block: &[i16], found: &mut F) {
+     d.feed(block, &mut SstvOut(found));
+ }
+ 
++#[cfg(not(feature = "slim"))]
+ #[inline(never)]
+ fn push_acars<F: FnMut(Found)>(d: &mut crate::acarsrx::Demod, block: &[i16], found: &mut F) {
+     d.feed(block, |f| found(Found::Acars(f)));
+diff --git a/crates/ferrite-core/src/layout.rs b/crates/ferrite-core/src/layout.rs
+index 261c8c06..e781092f 100644
+--- a/crates/ferrite-core/src/layout.rs
++++ b/crates/ferrite-core/src/layout.rs
+@@ -68,6 +68,11 @@ pub const DICTIONARY: Range<u32> = 0x0B_0000..0x0C_0000;
+ pub const AIRLINES: Range<u32> = 0x0C_0000..0x0C_8000;
+ /// Free (what goes here is for a later decision).
+ pub const FREE: Range<u32> = 0x0C_8000..0x0E_0000;
++/// Experimental (the `fgtext` build): flowgraph plugins, [`PLUGIN_LEN`] each, in the first 32 KB of [`FREE`]. Other
++/// builds neither read nor write them.
++pub const PLUGINS: Range<u32> = FREE.start..FREE.start + PLUGIN_SLOTS as u32 * PLUGIN_LEN;
++pub const PLUGIN_SLOTS: u8 = 8;
++pub const PLUGIN_LEN: u32 = 4096;
+ /// The stock bootloader's fonts (decision 404): its update screen draws "UPDATE" and its messages with the GB2312
+ /// glyphs from 0x0E0000 (75 bytes each, to 0x15BED0) and the ASCII ones at 0x15C000 (39 bytes each), read from here
+ /// at every update (rt950pro_bootloader.bin 0x08002212, 0x08002232). Never written: not in [`WRITABLE`]. SSTV's
+diff --git a/crates/ferrite-core/src/link.rs b/crates/ferrite-core/src/link.rs
+index c7765f1c..a961923c 100644
+--- a/crates/ferrite-core/src/link.rs
++++ b/crates/ferrite-core/src/link.rs
+@@ -261,6 +261,11 @@ pub mod data {
+     /// `DATA_WRITE`: the part the installer writes next and how many (u8 each, 1 to 255, the first at most the
+     /// second): nothing written, the Updating page shows "Part 2 of 4" (UPD-16.2).
+     pub const PART: u8 = 3;
++    /// Experimental (the `fgtext` build; others answer `bad argument`): `DATA_WRITE`: plugin slot (u8)'s 4 KB erased.
++    /// Unlike a raw [`ERASE`] it is the store's own write, as a picture's: no update begins, the store keeps running.
++    pub const PLUGIN_ERASE: u8 = 0x70;
++    /// Likewise: slot (u8), offset in it (u16), then 1 to [`PROGRAM_MAX`] bytes, inside one 256-byte page.
++    pub const PLUGIN_PROGRAM: u8 = 0x71;
+     /// The most bytes a `DATA_READ` answers.
+     pub const READ_MAX: usize = 232;
+     /// The most bytes one `PROGRAM` carries (a quarter page: an aligned chunk never crosses a page).
+diff --git a/crates/ferrite-core/src/msg.rs b/crates/ferrite-core/src/msg.rs
+index a2d5c23d..c6dad69c 100644
+--- a/crates/ferrite-core/src/msg.rs
++++ b/crates/ferrite-core/src/msg.rs
+@@ -339,6 +339,9 @@ pub enum DspCmd {
+     /// ACARS-11: the ACARS screen is open and the Radio task tuned for it: the decoder slot is the ACARS
+     /// receiver's, the capture runs (the other decoders wait).
+     Acars(bool),
++    /// The `fgtext` build (experimental; others ignore it): the plugin the UI task loaded and gave runs on the capture,
++    /// beside whatever decoder has the slot. Off, its room is the UI task's again.
++    Flowgraph(bool),
+ }
+ 
+ /// PWR-26.9: how long the AFSK capture runs on after the APRS slot's squelch closes (the frame's last flags).
+diff --git a/crates/ferrite-flowgraph/Cargo.toml b/crates/ferrite-flowgraph/Cargo.toml
+new file mode 100644
+index 00000000..0124a6bb
+--- /dev/null
++++ b/crates/ferrite-flowgraph/Cargo.toml
+@@ -0,0 +1,16 @@
++[package]
++name = "ferrite-flowgraph"
++version.workspace = true
++edition.workspace = true
++license.workspace = true
++repository.workspace = true
++publish.workspace = true
++description = "GNU Radio flowgraphs as plugins (files from grc2rs) that decode receive audio to text"
++
++[dependencies]
++ferrite-core.workspace = true
++# grc2rs's no_std block library. Its repo is expected beside this one for now.
++grrt = { path = "../../../grc2rs/runtime" }
++
++[lints]
++workspace = true
+diff --git a/crates/ferrite-flowgraph/README.md b/crates/ferrite-flowgraph/README.md
+new file mode 100644
+index 00000000..57918462
+--- /dev/null
++++ b/crates/ferrite-flowgraph/README.md
+@@ -0,0 +1,25 @@
++# ferrite-flowgraph (experimental)
++
++Runs GNU Radio Companion flowgraphs on the RT-950 Pro's receive audio inside the DSP task, as plugins written by grc2rs
++(its repo is expected beside this one). Not part of any normal build: only the firmware's `fgtext` feature pulls it in.
++
++`tools/mkbtf.sh tx fgtext` (or `bringup fgtext`) runs flowgraphs that end in text (RTTY, CW, PSK31). No
++decoder is built in: each is a plugin, a file sent over the cable. The one picked runs while the Text modes screen,
++MENU 0 3 9, is open, also over HF mode (hold MENU, 0 3 9); nothing is played, so the receive audio is heard as usual.
++The build includes `slim` (no SSTV or ACARS decoding). The readback (`ui`) line `fgtext` gives the plugin, the frames
++run and the longest, in us of 8,000.
++
++A plugin comes from `python -m grc2rs plugin FLOW.grc`. It names this library's blocks and their settings, and holds no
++code (the format: grc2rs's `runtime/src/plugin.rs`), so a new kind of block still needs new firmware.
++
++- **Stored** in SPI flash at `layout::PLUGINS`, eight places of 4 KB in what layout 3 leaves free. Experimental: the
++  place is Ferrite's to decide.
++- **Sent** with `tools/ferrite_link.py PORT plugin-send FILE.fgp` (cable only; also `plugins`, `plugin-remove N`), by
++  `DATA_WRITE` ops of its own (`PLUGIN_ERASE`, `PLUGIN_PROGRAM`). A raw write there would begin a layout move and stop
++  the store (LINK-61); builds without these ops answer `bad argument` and write nothing.
++- **Picked** with left and right, or from the list (MENU). The first time the screen is opened it picks the first one
++  stored. The UI task reads and checks the file while nothing runs, then hands the room to the DSP task; a file that
++  fails says why in the header.
++
++Measured on the radio from test recordings sent over FM (Dec 12, 2026, on 0.9.13, as plugins): RTTY, RTTY 75, CW and
++PSK31 all decode, with a wrong or missing character now and then; the longest frame 1,583 us (RTTY).
+diff --git a/crates/ferrite-flowgraph/src/lib.rs b/crates/ferrite-flowgraph/src/lib.rs
+new file mode 100644
+index 00000000..275abcb5
+--- /dev/null
++++ b/crates/ferrite-flowgraph/src/lib.rs
+@@ -0,0 +1,271 @@
++//! GNU Radio flowgraphs that end in text, on the radio's receive audio: plugins, files from grc2rs that say which of the library's blocks to run
++//! (`grrt::plugin`). None is built in. One runs at a time, in the [`Room`].
++//!
++//! The room is the UI task's or the DSP task's, never both's: the [`Loader`] (UI) fills it and gives it; the
++//! [`Runner`] (DSP, which may interrupt the UI task) gives it back when it is stopped.
++#![no_std]
++
++use core::cell::UnsafeCell;
++use core::mem::MaybeUninit;
++use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
++use ferrite_core::audio::{ADC_HZ, BLOCK_IN};
++pub use grrt::plugin::{Error, Use};
++use grrt::plugin::{Limits, Plugin};
++
++/// A plugin's room: words of program and counters, and f32s of taps, filter state and buffers (RTTY as a plugin takes
++/// 108 and 1,002; grc2rs's `harness/src/plugin.rs` tests with the same room).
++type Plug = Plugin<160, 1152>;
++
++/// What a plugin may ask: the capture's rate and half, and half its 8 ms at 120 MHz by the loader's estimate.
++const LIMITS: Limits = Limits { rate_hz: ADC_HZ, frame: BLOCK_IN as u16, cycles: 480_000, samples: false };
++
++/// Room for one plugin.
++pub struct Room {
++    /// All zeros, an empty one (a test here checks it), until the first is loaded.
++    plug: UnsafeCell<MaybeUninit<Plug>>,
++    /// Whose it is: the runner's, or (false, so an empty room is all zeros and takes no flash) the loader's.
++    runners: AtomicBool,
++}
++
++// SAFETY: `runners` says which of the one Loader and the one Runner (their `new`s' contract) may touch `plug`.
++unsafe impl Sync for Room {}
++
++impl Default for Room {
++    fn default() -> Self {
++        Self::new()
++    }
++}
++
++impl Room {
++    pub const fn new() -> Self {
++        Room { plug: UnsafeCell::new(MaybeUninit::zeroed()), runners: AtomicBool::new(false) }
++    }
++}
++
++/// The UI task's end: plugins are read and checked here, while nothing runs.
++pub struct Loader {
++    room: &'static Room,
++}
++
++impl Loader {
++    /// # Safety
++    /// One loader a room.
++    pub const unsafe fn new(room: &'static Room) -> Self {
++        Loader { room }
++    }
++
++    /// The room is the loader's: nothing runs, and the runner won't touch it.
++    pub fn free(&self) -> bool {
++        !self.room.runners.load(Ordering::Acquire)
++    }
++
++    /// The plugin file `read(offset, bytes)` gives, checked and ready to run; None while the room isn't free.
++    #[inline(never)]
++    pub fn load(&mut self, read: &mut dyn FnMut(u32, &mut [u8]) -> bool) -> Option<Result<Use, Error>> {
++        if !self.free() {
++            return None;
++        }
++        // SAFETY: the room is ours (`free`). All zeros is a `Plug` with nothing loaded (a test here checks it), made
++        // in place: copied from an image it would take its 5 KB in flash, built by value on the stack.
++        let p = unsafe {
++            let p: *mut Plug = self.room.plug.get().cast();
++            p.write_bytes(0, 1);
++            &mut *p
++        };
++        Some(p.load(&LIMITS, read).map(|()| p.used()))
++    }
++
++    /// The room to the runner, before it is told to start: only after a `load` that was Ok.
++    pub fn give(&mut self) {
++        self.room.runners.store(true, Ordering::Release);
++    }
++
++    /// The room back, when the runner couldn't be told to start.
++    ///
++    /// # Safety
++    /// Only if it wasn't told to start since [`Loader::give`].
++    pub unsafe fn take(&mut self) {
++        self.room.runners.store(false, Ordering::Release);
++    }
++}
++
++/// The DSP task's end: the plugin running and its input.
++pub struct Runner {
++    room: &'static Room,
++    /// The plugin in the room runs (false: none does, and the room may be the loader's).
++    on: bool,
++    dc_q16: i32,
++    primed: bool,
++    x: [f32; BLOCK_IN],
++}
++
++impl Runner {
++    /// # Safety
++    /// One runner a room.
++    pub const unsafe fn new(room: &'static Room) -> Self {
++        Runner { room, on: false, dc_q16: 2048 << 16, primed: false, x: [0.0; BLOCK_IN] }
++    }
++
++    pub fn running(&self) -> bool {
++        self.on
++    }
++
++    /// The plugin in the room, if the loader gave it and nothing runs.
++    ///
++    /// # Safety
++    /// Only after a [`Loader::load`] that was Ok, the room untouched since.
++    pub unsafe fn start(&mut self) {
++        if !self.on && self.room.runners.load(Ordering::Acquire) {
++            (self.on, self.primed) = (true, false);
++        }
++    }
++
++    /// None runs, and the room goes back to the loader.
++    pub fn stop(&mut self) {
++        self.on = false;
++        self.room.runners.store(false, Ordering::Release);
++    }
++
++    /// One capture half (`adc`, [`BLOCK_IN`] counts) through the plugin; the characters it decodes to `out`.
++    #[inline(never)]
++    pub fn frame(&mut self, adc: &[AtomicU16], out: &mut dyn FnMut(u8)) {
++        if !self.on {
++            return;
++        }
++        load(&mut self.x, adc, &mut self.dc_q16, &mut self.primed);
++        // SAFETY: while `on` the room is ours, and holds a plugin that loaded (`start`).
++        unsafe { (*self.room.plug.get().cast::<Plug>()).process(&self.x, out) };
++    }
++}
++
++/// A capture half (`adc`) as a flowgraph's input: the running mean `dc_q16` off, full scale +-1.
++fn load(x: &mut [f32], adc: &[AtomicU16], dc_q16: &mut i32, primed: &mut bool) {
++    for (x, a) in x.iter_mut().zip(adc) {
++        let v = (a.load(Ordering::Relaxed) as i32) << 16;
++        if !*primed {
++            (*dc_q16, *primed) = (v, true);
++        }
++        *dc_q16 += (v - *dc_q16) >> 11;
++        *x = (v - *dc_q16) as f32 * (1.0 / (2048.0 * 65536.0));
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    extern crate std;
++    use super::*;
++    use std::{string::String, vec::Vec};
++
++    /// "RYRY DE TEST 73" at 45.45 baud (ITA2 codes by hand, its stop bits 1.5), as the ADC gives it: 12 bits on a bias that
++    /// isn't mid-scale, a fifth of full scale.
++    fn rtty_adc() -> Vec<AtomicU16> {
++        // LTRS LTRS R Y R Y sp D E sp T E S T sp FIGS 7 3 LTRS
++        let codes = [31u8, 31, 10, 21, 10, 21, 4, 9, 1, 4, 16, 1, 5, 16, 4, 27, 7, 1, 31];
++        let mut bits: Vec<(bool, f64)> = Vec::from([(true, 20.0)]);
++        for c in codes {
++            bits.push((false, 1.0));
++            bits.extend((0..5).map(|k| (c >> k & 1 == 1, 1.0)));
++            bits.push((true, 1.5));
++        }
++        bits.push((true, 20.0));
++        let (mut adc, mut ph, mut end) = (Vec::new(), 0f64, 0f64);
++        for (mark, len) in bits {
++            end += len * ADC_HZ as f64 / 45.45;
++            while (adc.len() as f64) < end {
++                ph += core::f64::consts::TAU * if mark { 2125.0 } else { 2295.0 } / ADC_HZ as f64;
++                adc.push(AtomicU16::new((1700.0 + 400.0 * ph.sin()) as u16));
++            }
++        }
++        adc
++    }
++
++    /// From grc2rs's examples (`python -m grc2rs plugin ../examples/rtty_text.grc`, `cw_text.grc`, `psk31_text.grc`).
++    const RTTY_FILE: &[u8] = include_bytes!("text/rtty.fgp");
++    const CW_FILE: &[u8] = include_bytes!("text/cw.fgp");
++    const PSK31_FILE: &[u8] = include_bytes!("text/psk31.fgp");
++
++    #[test]
++    fn psk31_loads_within_the_limits() {
++        let room: &'static Room = std::boxed::Box::leak(std::boxed::Box::new(Room::new()));
++        // SAFETY: the one loader for this room.
++        let mut l = unsafe { Loader::new(room) };
++        let used = l.load(&mut reader(PSK31_FILE)).unwrap().unwrap();
++        assert!(used.cycles < LIMITS.cycles / 2);
++    }
++
++    fn reader(file: &[u8]) -> impl FnMut(u32, &mut [u8]) -> bool + '_ {
++        move |at, b| file.get(at as usize..at as usize + b.len()).map(|s| b.copy_from_slice(s)).is_some()
++    }
++
++    /// `adc` through each plugin in turn, all in one room.
++    fn run(files: &[&[u8]], adc: &[AtomicU16]) -> Vec<String> {
++        let room: &'static Room = std::boxed::Box::leak(std::boxed::Box::new(Room::new()));
++        // SAFETY: the one of each for this room.
++        let (mut l, mut r) = unsafe { (Loader::new(room), Runner::new(room)) };
++        let one = |file: &&[u8]| {
++            assert!(l.load(&mut reader(file)).unwrap().is_ok());
++            // SAFETY: it is loaded.
++            unsafe { r.start() };
++            assert!(!r.running(), "not before it is given");
++            l.give();
++            // SAFETY: the same.
++            unsafe { r.start() };
++            assert!(r.running() && l.load(&mut reader(file)).is_none(), "not while the runner has the room");
++            let mut t = String::new();
++            for f in adc.chunks_exact(BLOCK_IN) {
++                r.frame(f, &mut |c| t.push(c as char));
++            }
++            r.stop();
++            r.frame(&adc[..BLOCK_IN], &mut |_| panic!("stopped"));
++            t
++        };
++        files.iter().map(one).collect()
++    }
++
++    #[test]
++    fn plugins_decode_and_bad_ones_are_refused() {
++        assert_eq!(run(&[RTTY_FILE], &rtty_adc()), ["RYRY DE TEST 73"]);
++        let room: &'static Room = std::boxed::Box::leak(std::boxed::Box::new(Room::new()));
++        // SAFETY: the one loader for this room.
++        let mut l = unsafe { Loader::new(room) };
++        let mut bad = Vec::from(RTTY_FILE);
++        bad[200] ^= 4;
++        assert_eq!(l.load(&mut reader(&bad)), Some(Err(Error::Crc)));
++        assert_eq!(l.load(&mut reader(&[0xFF; 4096])), Some(Err(Error::File)), "an empty place");
++        let used = l.load(&mut reader(RTTY_FILE)).unwrap().unwrap();
++        assert!(used.words <= 160 && used.floats <= 1152 && used.cycles < LIMITS.cycles / 2, "{used:?}");
++    }
++
++    /// All zeros is an empty plugin, as [`Loader::load`] makes it.
++    #[test]
++    fn zeros_are_an_empty_plugin() {
++        // SAFETY: what this test is about: its numbers, `loaded` false and the sink's tag 0, `None`.
++        let p: Plug = unsafe { core::mem::zeroed() };
++        assert!(!p.loaded() && p.name().is_empty() && p.used() == Use::default());
++    }
++
++    /// "CQ DE TEST" at 20 wpm on 700 Hz, each time from the start, after another plugin in the same room.
++    #[test]
++    fn cw_in_text_out_after_another() {
++        let mut key = Vec::from([(false, 10.0)]);
++        for word in ["-.-. --.-", "-.. .", "- . ... -"] {
++            for ch in word.split(' ') {
++                for e in ch.bytes() {
++                    key.extend([(true, if e == b'-' { 3.0 } else { 1.0 }), (false, 1.0)]);
++                }
++                key.last_mut().unwrap().1 = 3.0;
++            }
++            key.last_mut().unwrap().1 = 7.0;
++        }
++        let (mut adc, mut end) = (Vec::new(), 0f64);
++        for (down, dots) in key {
++            end += dots * 0.06 * ADC_HZ as f64;
++            while (adc.len() as f64) < end {
++                let ph = core::f64::consts::TAU * 700.0 * adc.len() as f64 / ADC_HZ as f64;
++                adc.push(AtomicU16::new((1700.0 + if down { 400.0 * ph.sin() } else { 0.0 }) as u16));
++            }
++        }
++        let t = run(&[CW_FILE, RTTY_FILE, CW_FILE], &adc);
++        assert_eq!((t[0].trim(), &t[2]), ("CQ DE TEST", &t[0]));
++    }
++}
+diff --git a/crates/ferrite-flowgraph/src/text/cw.fgp b/crates/ferrite-flowgraph/src/text/cw.fgp
+new file mode 100644
+index 0000000000000000000000000000000000000000..6f4252a5bd77ce000f58bfcb66d522e51645b673
+GIT binary patch
+literal 1008
+zcmZ8eT}V_x7@fISHrq^1FtsIU`$1X}k~F*b&TOVz8f9fKNrg(VLeZZt{bL!M;D&@5
+zC8VkKA_Xamk$dNAnp9FqSd@hok>P_>U}3Og)*S1>8kjqGX3m`NobzqW-oAwrLO!U3
+z6kkfN$=WG5vqrffq?|^Cr4ft7%k$YYh7g<b7uzF*A%8Ql1tx}28+bAPzq3<C{Uy(R
+zaz+CnhpMOqTy{!SDTQp3(<Ub{xWiB-K#`<&N@ouK#VCZzJ1Q~2MN#|_5{?fc?o3L;
+z{^*&^k}}s3(v(3+YUZ7hAuYH6nb!I8k=77rX<<1nn*D8^mK5vPvXed9+|cmah>Pc%
+zR)oTXN_TB=<l1D=-?GN6dU4$J#Wk5l-p6LXbKHzy6)DE1mx<bKni$`eD`-}s=v{b7
+z1YeyH1*gsk=Z`Wmwf>m!78Q$9Z?5=R<`QXNLZ<h8rP;Hz-kCq$s9)_!GF(Rj#tr`i
+zqk0cv?N6P|?b*P@!TqeQq>>FRs%N7Ut!#B)AG?w<#QI%h?6!M~d9K@d`{79LI2p@p
+z8XP>Qe+i%eaXAkTCvyL-mE7%d&8*nt9QVKhk9T+v9`Jz|{HTL^sEhj00X@(Keb5QL
+z&<*|Y0YC5sfA9&v@D2aS0eK)7<b#}$7ji>>$PsxWSLBPFkvDQj{^$exfxe(W=o9*d
+zzM+5UW8sd<;CR=~&bZV_?On%!R<Si*=T8Fq>j<Hz=wtfjkvYc0qy@&lH}ecf{HT8a
+zd4;a_4t7SB4w?b8P~3}d7oU9-B5*Xp`W};F?M>iTo<p<h7dtIRKZ(4GM4=ZH7^i6p
+zdtcqiE}Z?!LN+H?(l+yNcYS<!dKE8etK(e<nz_~8!ds2DnH77S;~qHR@ec3713vJA
+qA9YX<bx|KWpa;634?3Y2x}hIF;0M0o4?f`+zTqD^AP?k%e0~E#0dji)
+
+literal 0
+HcmV?d00001
+
+diff --git a/crates/ferrite-flowgraph/src/text/psk31.fgp b/crates/ferrite-flowgraph/src/text/psk31.fgp
+new file mode 100644
+index 0000000000000000000000000000000000000000..53cb878850388d0ba8eeff5ccc53b8f4ba96bc9f
+GIT binary patch
+literal 960
+zcmZ8eZAg<*7`^W%TP!9b%rq^^C|E)^=h$}NdreS`@N4D<355|D>59-LT2d@15Di+6
+zl*$$4ucF9S6nn2x5R8?-D#K|uf5a+Mvy`%eSnm;o=)&cGJkN8UbIwz-(^VxALWZ@3
+zOx$e|uKG%=MScHWenE&|T9sxdBP3h>{C8&(qSLG-`aK?xdM(8hIhjP#0T*i}_5^pt
+z43b8hQcs_{Gt`Zx)o2N@3=+|*RLCxM>(q^$<(LYFy8mNk8nsL<T*29qUuSnT`F}W0
+zey?%1O$41UpFedPT9%x#yfw7=jFmQjsipfRFHN2}O@B}J(8aa@C8+>4*?Q^Z?Jk;j
+zu9iA18Pwa^>a;z!L}ue=C8s2$gy!dzg@JsLs&t9qz$sDk_M$jGbyFO*J`%r_QL(k`
+zwFnNzh3ER1=r4~65)6y^XrFj<$t4aHk1D$pQ_g~+BDu5lj@)%f&s-fc`@G)A+GG8!
+z;Ol*Mr27@ym$twXpY%Lt%i@QxY~tI-3;FgNl&8nbczaPLKO1oI*|B;)GUr}C@y0*m
+z$U{ErP!Am70T=k_gMR3X{@?*V;01o*3BKSB{?GwE&;@<a3BAw_{qO;Pz!&%fpWqjK
+zgMaW5e!^Gy3!mXPe24#-1LlFbU_O`==7qUoewbs!3wy+r3Pm<_%tXHFH!D3-qtaX3
+zrzCGFO8T)63N2qP-W|*rx@^1Pi3;IO)(B&6l~`9Ni&RsNkf)={UiL6za}UyHeYJem
+zcu$_O>sa@qgY{*#GShTF+xY$gJHIr}hCM%7?ph<iHl4?P7Yg|0XAb_+T+W9Yt9f*b
+zn}@6R@WODz@`*S85l0^KQHOfq01vppM<4V<U-SnL@BuII15fY;Z}5i>=z%WigHGs$
+NZs>;(@B_ZUpFiBiaKQio
+
+literal 0
+HcmV?d00001
+
+diff --git a/crates/ferrite-flowgraph/src/text/rtty.fgp b/crates/ferrite-flowgraph/src/text/rtty.fgp
+new file mode 100644
+index 0000000000000000000000000000000000000000..86f137a1da2ca1e24274604ab4540bde7238f8d9
+GIT binary patch
+literal 880
+zcmZWmO-NKx6h8O8adK)g!;7#s6<CXi%plWu-+R+!kRTOh6VgC`3vm@C18xRl7UQ(g
+z9Kw~#kcG6c=m!@$@4i5WidGRA)h1;EYheh2izfU#-y?s!aJct==kGh;In#9EtRSKr
+zI?<t}J7X>J_!a)HowOoKi`^C1C`q-9ZZ(4_sQrshkBlVv8N(NG28keQ<81Y97n;7z
+zc#^FW0eo~#C)5fH;uledEfW1>0msqVsd2%u5Pr*bKapTuuoIC6>1&**Yvv|HF*cu*
+zUxS0f0<VodxIW{^UFH0LZonso+`y(>&CeA;!IAk2eu5?LZ6L<yO?|d50FI2G5)=a1
+z$o8JCnLi)dTG;o6E#Z$GJBgThs$^ycie`0xw>cRsHx%cxV}qsph5V6)!sE<Q_fzPS
+z8~uCTP4u33bGbe4{H}Ciu&&J<zttpX`=7~t`)_IV?XVV$5v%65u+06h<+0BsBQ>?|
+z_q{@W4aZfYsz=SV4ynrKN9x_VZuO!pRc`sBYlt7RYWRV*l%KYSzwNXOZx7n@cdPBz
+z>5zR`du25)=49vPduk!G&uce3y@{T@_hj^?SDbq8eHicaepN`XJonTc7>e1^sY(0v
+z=y9j_YRU<nc<9V_cuv=W2`7~;Ic>?G{*6Cy_z{PA<RKq*P!DxcAAQgdebFC0zz4j*
+z4?MvayulxHU>?kc`7kHu#oU-5IzSKT0)3zp^nz~C4?03m=n8$IGxUb;&>wriKCl<;
+O2YbT4us7@vdt3osiU=71
+
+literal 0
+HcmV?d00001
+
+diff --git a/crates/ferrite-radio/src/chip.rs b/crates/ferrite-radio/src/chip.rs
+index a6dc99df..2486ab20 100644
+--- a/crates/ferrite-radio/src/chip.rs
++++ b/crates/ferrite-radio/src/chip.rs
+@@ -226,6 +226,16 @@ pub fn rx_data<B: Bus>(bk: &mut Bk4829<B>, on: bool) {
+     }
+ }
+ 
++/// The receive AF noise gate alone, for the `fgtext` build's Text modes: it shuts in the silence between Morse letters
++/// and opens late. The register's other bits kept; written only when the bit changes.
++pub fn rx_gate<B: Bus>(bk: &mut Bk4829<B>, on: bool) {
++    let v = bk.read(0x28);
++    let want = if on { v | NOISE_GATE } else { v & !NOISE_GATE };
++    if want != v {
++        bk.write(0x28, want);
++    }
++}
++
+ /// A wait that lets the rest of the firmware run (the Radio task's `Timer::after_millis`; PWR-21's waits are a few
+ /// ms on the highest-priority executor, too long to spin).
+ #[allow(async_fn_in_trait)]
+diff --git a/crates/ferrite-radio/src/tests.rs b/crates/ferrite-radio/src/tests.rs
+index 22066776..24d4287f 100644
+--- a/crates/ferrite-radio/src/tests.rs
++++ b/crates/ferrite-radio/src/tests.rs
+@@ -1393,6 +1393,14 @@ fn aprs_slot_tune_writes_the_data_rx_setup() {
+     chip::rx_data(&mut b, false);
+     let bus = b.release();
+     assert_eq!((bus.last(reg::AF_FILTERS), bus.regs[0x28], bus.regs[0x73]), (Some(0), 0x0B40, 0x4682));
++    // Text modes: the gate alone, and back.
++    let mut b = Bk4829::new(bus);
++    chip::rx_gate(&mut b, false);
++    let bus = b.release();
++    assert_eq!((bus.regs[0x28], bus.regs[0x73]), (0x0A40, 0x4682));
++    let mut b = Bk4829::new(bus);
++    chip::rx_gate(&mut b, true);
++    assert_eq!(b.release().regs[0x28], 0x0B40);
+     // A voice tune on a chip already set for voice writes neither REG_28 nor REG_73.
+     let mut b = fresh();
+     chip::tune(&mut b, &fm(false));
+diff --git a/crates/ferrite-store/src/sim.rs b/crates/ferrite-store/src/sim.rs
+index f5af4c33..86c5e68c 100644
+--- a/crates/ferrite-store/src/sim.rs
++++ b/crates/ferrite-store/src/sim.rs
+@@ -11,7 +11,7 @@
+ //! refuses writes (a link's raw write there fails in the simulator).
+ 
+ use crate::{Nor, NorError, Result, SECTOR};
+-use ferrite_core::layout::{AIRLINES, EVENT_LOG, MAILBOX, SCRATCH_RING, SCREENS, SSTV, WRITABLE};
++use ferrite_core::layout::{AIRLINES, EVENT_LOG, MAILBOX, PLUGINS, SCRATCH_RING, SCREENS, SSTV, WRITABLE};
+ 
+ /// The low part: the chip from 0 to the end of the packet mailbox.
+ pub const LOW: usize = MAILBOX.end as usize;
+@@ -21,7 +21,9 @@ pub const HIGH: core::ops::Range<u32> = EVENT_LOG.start..SCRATCH_RING.end;
+ pub const PARTS: core::ops::Range<u32> = SCREENS.start..SCREENS.start + 0x1_0000;
+ /// The airline table (ACARS-6), after the parts' slots.
+ const AIR_AT: usize = LOW + (HIGH.end - HIGH.start) as usize + (PARTS.end - PARTS.start) as usize;
+-pub const SIZE: usize = AIR_AT + (AIRLINES.end - AIRLINES.start) as usize;
++/// The flowgraph plugins (the `fgtext` build), after it.
++const PLUGIN_AT: usize = AIR_AT + (AIRLINES.end - AIRLINES.start) as usize;
++pub const SIZE: usize = PLUGIN_AT + (PLUGINS.end - PLUGINS.start) as usize;
+ /// What the simulator keeps between runs ([`SimFlash::image`]): the low part and the event log (not the scratch
+ /// ring, empty whenever nothing is being written).
+ pub const IMAGE_LEN: usize = LOW + (EVENT_LOG.end - EVENT_LOG.start) as usize;
+@@ -58,6 +60,7 @@ impl SimFlash {
+             a if HIGH.contains(&a) => Some(LOW + (a - HIGH.start) as usize),
+             a if PARTS.contains(&a) => Some(LOW + (HIGH.end - HIGH.start) as usize + (a - PARTS.start) as usize),
+             a if AIRLINES.contains(&a) => Some(AIR_AT + (a - AIRLINES.start) as usize),
++            a if PLUGINS.contains(&a) => Some(PLUGIN_AT + (a - PLUGINS.start) as usize),
+             _ => None,
+         }
+     }
+diff --git a/firmware/Cargo.toml b/firmware/Cargo.toml
+index c0474d76..da016a38 100644
+--- a/firmware/Cargo.toml
++++ b/firmware/Cargo.toml
+@@ -14,6 +14,12 @@ test = false
+ bench = false
+ 
+ [features]
++# Experimental: GNU Radio flowgraphs that end in text (RTTY, CW, PSK31), all plugins sent over the cable, on the Text
++# modes screen (MENU 0 3 9): the one picked runs while the screen is open, and plays nothing. Needs `slim`'s RAM.
++fgtext = ["dep:ferrite-flowgraph", "slim", "ferrite-app/fgtext"]
++# Experimental: without the SSTV and ACARS decoders (their screens open and hear nothing), so the decoder slot, the
++# SSTV rows and the ACARS log give their RAM back.
++slim = ["ferrite-core/slim", "ferrite-app/slim"]
+ # Satellite mode predicts passes on the radio (SGP4 and the pass predictor, SAT-4, SAT-6); without it the radio
+ # only reads the passes and tracks Console computes (`ferrite_core::sat::track`).
+ default = ["sat-predict"]
+@@ -67,6 +73,7 @@ si4732.workspace = true
+ st7789.workspace = true
+ w25q = { workspace = true, features = ["write"] }
+ keypad.workspace = true
++ferrite-flowgraph = { workspace = true, optional = true }
+ cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+ cortex-m-rt = { version = "0.7.5", features = ["set-sp", "set-vtor", "device"] }
+ critical-section = "1.2"
+diff --git a/firmware/src/tasks/dsp.rs b/firmware/src/tasks/dsp.rs
+index 9a1e0317..60ca0336 100644
+--- a/firmware/src/tasks/dsp.rs
++++ b/firmware/src/tasks/dsp.rs
+@@ -84,8 +84,10 @@ pub static TXTEST: Signal<M, Option<(ferrite_core::txtest::Gen, ferrite_core::tx
+ const HALF_MS: u32 = BLOCK_IN as u32 * 1_000 / ferrite_core::audio::ADC_HZ;
+ /// SSTV-2: received rows for the UI task, a ring of four (it takes each within a few ms; rows come 75 ms apart at
+ /// the soonest), and the events naming them (`ferrite_core::sstv::Event`).
+-pub static SSTV_ROWS: embassy_sync::blocking_mutex::Mutex<M, RefCell<[[u16; ferrite_core::sstv::WIDTH]; 4]>> =
+-    embassy_sync::blocking_mutex::Mutex::new(RefCell::new([[0; ferrite_core::sstv::WIDTH]; 4]));
++pub static SSTV_ROWS: embassy_sync::blocking_mutex::Mutex<M, RefCell<[[u16; ferrite_core::sstv::WIDTH]; SSTV_RING]>> =
++    embassy_sync::blocking_mutex::Mutex::new(RefCell::new([[0; ferrite_core::sstv::WIDTH]; SSTV_RING]));
++/// Rows in the ring: four, or one in a `slim` build (no SSTV decoder to fill it).
++pub const SSTV_RING: usize = if cfg!(feature = "slim") { 1 } else { 4 };
+ pub static SSTV_EV: Channel<M, ferrite_core::sstv::Event, 8> = Channel::new();
+ /// SSTV-5: a picture to send on the transmission the UI task just keyed; stop it (SSTV-5.4); its end (true: all of
+ /// it); and the frame being sent.
+@@ -447,7 +449,7 @@ fn sstv_found(f: Found) {
+         Found::SstvStart(vis) => Event::Start(vis),
+         Found::SstvEnd(whole) => Event::End(whole),
+         Found::SstvLine(y, px) => {
+-            let i = NEXT.fetch_add(1, Relaxed) % 4;
++            let i = NEXT.fetch_add(1, Relaxed) % SSTV_RING as u32;
+             SSTV_ROWS.lock(|r| r.borrow_mut()[i as usize] = *px);
+             Event::Line(y, i as u8)
+         }
+@@ -461,6 +463,63 @@ fn sstv_found(f: Found) {
+ #[cfg(feature = "bench")]
+ pub static WORK_MAX_US: AtomicU32 = AtomicU32::new(0);
+ 
++/// The `fgtext` build, since power-on: frames run, and the longest since the plugin was picked, us.
++#[cfg(feature = "fgtext")]
++pub static FG_FRAMES: AtomicU32 = AtomicU32::new(0);
++#[cfg(feature = "fgtext")]
++pub static FG_WORK_MAX_US: AtomicU32 = AtomicU32::new(0);
++
++/// The `fgtext` build: the characters the flowgraph decoded, for the UI task (under ten a second).
++#[cfg(feature = "fgtext")]
++pub static FG_TEXT: Channel<M, u8, 64> = Channel::new();
++
++/// The `fgtext` build: the RAM a plugin runs in, the UI task's while none does (it loads them there).
++#[cfg(feature = "fgtext")]
++pub static FG_ROOM: ferrite_flowgraph::Room = ferrite_flowgraph::Room::new();
++
++/// The `fgtext` build: the plugin picked, run on every capture half while its screen is open.
++#[cfg(feature = "fgtext")]
++struct Fg {
++    run: ferrite_flowgraph::Runner,
++}
++
++#[cfg(feature = "fgtext")]
++impl Fg {
++    const fn new() -> Self {
++        // SAFETY: the one runner: only `FG`, a static, is made from this.
++        Fg { run: unsafe { ferrite_flowgraph::Runner::new(&FG_ROOM) } }
++    }
++
++    #[inline(never)]
++    fn half(&mut self, adc: &[core::sync::atomic::AtomicU16]) {
++        let t0 = crate::hal::time::cycles();
++        self.run.frame(adc, &mut |c| {
++            let _ = FG_TEXT.try_send(c); // full: the UI task is far behind, the character goes
++        });
++        FG_FRAMES.fetch_add(1, Relaxed);
++        FG_WORK_MAX_US.fetch_max(crate::hal::time::cycles().wrapping_sub(t0) / clock::mhz().max(1), Relaxed);
++    }
++
++    #[inline(never)]
++    fn set(&mut self, on: bool) {
++        if on {
++            // SAFETY: the UI task says so only once a plugin is loaded (`tasks::fgtext`).
++            unsafe { self.run.start() };
++        } else {
++            self.run.stop();
++        }
++    }
++}
++
++/// Made at compile time: built by value it would go through the DSP task's stack, where the interrupt preempts the UI
++/// task.
++#[cfg(feature = "fgtext")]
++struct FgCell(core::cell::UnsafeCell<Fg>);
++// SAFETY: only the DSP task, which is spawned once (its pool holds one), takes the reference, once at its start.
++#[cfg(feature = "fgtext")]
++unsafe impl Sync for FgCell {}
++#[cfg(feature = "fgtext")]
++static FG: FgCell = FgCell(core::cell::UnsafeCell::new(Fg::new()));
+ 
+ #[embassy_executor::task]
+ pub async fn task() {
+@@ -490,6 +549,11 @@ pub async fn task() {
+     let mut sq_at: Option<embassy_time::Instant> = None;
+     let mut heard = false; // APRS-56.4: the demodulator's carrier detect at the last block
+     let mut since_cap: Option<u32> = None; // APRS-56.4: decoder samples since the capture began, until data is heard
++    // The `fgtext` build: a plugin runs ([`DspCmd::Flowgraph`]; other builds ignore it).
++    let mut fg_on = false;
++    #[cfg(feature = "fgtext")]
++    // SAFETY: the only reference ever made to it (see FgCell).
++    let fg: &'static mut Fg = unsafe { &mut *FG.0.get() };
+     loop {
+         // TERM-33's signal only in a `tx` bench build: the others never wait on it, nor carry its generators.
+         #[cfg(all(feature = "tx", feature = "bench"))]
+@@ -498,8 +562,13 @@ pub async fn task() {
+         let test = core::future::pending::<Option<core::convert::Infallible>>();
+         match select4(DSP.receive(), audio::ADC_HALF.wait(), select(AFSK_TX.wait(), SSTV_TX.wait()), test).await {
+             Either4::First(DspCmd::SstvForce(vis)) => slot.sstv_force(vis, sstv_found),
+-            Either4::First(cmd @ (DspCmd::Decoder(_) | DspCmd::Audio(_) | DspCmd::Meter(_) | DspCmd::Squelch(_) | DspCmd::Sstv(_) | DspCmd::Acars(_))) => {
++            Either4::First(cmd @ (DspCmd::Decoder(_) | DspCmd::Audio(_) | DspCmd::Meter(_) | DspCmd::Squelch(_) | DspCmd::Sstv(_) | DspCmd::Acars(_) | DspCmd::Flowgraph(_))) => {
+                 match cmd {
++                    DspCmd::Flowgraph(on) => {
++                        fg_on = on && cfg!(feature = "fgtext");
++                        #[cfg(feature = "fgtext")]
++                        fg.set(on);
++                    }
+                     DspCmd::Sstv(on) => sstv = on,
+                     DspCmd::Acars(on) => acars = on,
+                     DspCmd::Decoder(k) => aprs = k,
+@@ -533,7 +602,7 @@ pub async fn task() {
+                 // (`running` says Off meanwhile, so the decoder wanted is made again when SSTV lets go)
+                 // (`Decoder::set`: never built here, or this poll's frame holds a whole decoder)
+                 // ACARS-11: likewise ACARS's (SSTV first: the two screens are never open together)
+-                let claim = if sstv { Claim::Sstv } else if acars { Claim::Acars } else { Claim::None };
++                let claim = if cfg!(feature = "slim") { Claim::None } else if sstv { Claim::Sstv } else if acars { Claim::Acars } else { Claim::None };
+                 if claim != slot.claim() {
+                     slot.set(claim, DecoderKind::Off);
+                     running = DecoderKind::Off;
+@@ -543,7 +612,7 @@ pub async fn task() {
+                     slot.set(Claim::None, kind);
+                 }
+                 // PWR-26.9: AFSK only while the APRS slot's squelch is open, and its tail; the pager decoder always
+-                let want = claim != Claim::None || kind != DecoderKind::Off && (kind != DecoderKind::Afsk || sq || tail != 0) || listen != 0 || meter_on;
++                let want = claim != Claim::None || kind != DecoderKind::Off && (kind != DecoderKind::Afsk || sq || tail != 0) || listen != 0 || meter_on || fg_on;
+                 if want && !capturing {
+                     clock::for_audio().await; // PWR-26.4: the speed first, never under a running capture
+                     adc::init();
+@@ -578,7 +647,7 @@ pub async fn task() {
+                 // PWR-26.9: the squelch shut and its tail done: AFSK's capture stops (the build's speed may go)
+                 if tail != 0 {
+                     tail -= 1;
+-                    if tail == 0 && !sq && running == DecoderKind::Afsk && listen == 0 && !meter_on {
++                    if tail == 0 && !sq && running == DecoderKind::Afsk && listen == 0 && !meter_on && !fg_on {
+                         audio::capture_stop();
+                         capturing = false;
+                         continue;
+@@ -592,6 +661,11 @@ pub async fn task() {
+                     continue;
+                 }
+                 let base = half as usize * BLOCK_IN;
++                // first, so its frame has the most of its lead to be computed in
++                #[cfg(feature = "fgtext")]
++                if fg_on {
++                    fg.half(&audio::ADC_BUF[base..base + BLOCK_IN]);
++                }
+                 let mut out = [0i16; BLOCK_OUT];
+                 let mut n = 0;
+                 let mut clips = 0;
+diff --git a/firmware/src/tasks/fgtext.rs b/firmware/src/tasks/fgtext.rs
+new file mode 100644
+index 00000000..0184cf72
+--- /dev/null
++++ b/firmware/src/tasks/fgtext.rs
+@@ -0,0 +1,102 @@
++//! The `fgtext` build's side of the UI task: the plugin picked runs while its screen is open
++//! ([`DspCmd::Flowgraph`]), and the characters it decodes ([`FG_TEXT`]) go on the screen. It is read from SPI
++//! flash and checked here, while the DSP task runs none, so a bad file never reaches the interrupt.
++
++use super::dsp::{FG_FRAMES, FG_ROOM, FG_TEXT, FG_WORK_MAX_US};
++use crate::chan::DSP;
++use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
++use ferrite_app::{fgtext::plugin_addr, App};
++use ferrite_core::{layout::PLUGIN_LEN, msg::DspCmd};
++use ferrite_flowgraph::{Error, Loader};
++
++/// Turns a plugin's read is tried again while the store has the chip.
++const TRIES: u8 = 100;
++
++/// The screen is open: the Radio task keeps the receive noise gate off (it ate the starts of Morse letters).
++pub static DECODING: AtomicBool = AtomicBool::new(false);
++
++pub struct FgTask {
++    loader: Loader,
++    /// The plugin last started or refused (its place), and which pick of it; None: none wanted.
++    on: Option<(u8, u8)>,
++    /// The DSP task was told to run one, and not yet to stop.
++    running: bool,
++    tries: u8,
++}
++
++impl FgTask {
++    /// Called once, by the UI task.
++    pub const fn new() -> Self {
++        // SAFETY: the one loader: the UI task, spawned once, makes the one FgTask.
++        FgTask { loader: unsafe { Loader::new(&FG_ROOM) }, on: None, running: false, tries: 0 }
++    }
++
++    /// One turn of the UI task's loop.
++    pub fn poll(&mut self, app: &mut App) {
++        let want = app.fgtext.slot().filter(|_| app.fgtext_on()).map(|s| (s, app.fgtext.picked));
++        DECODING.store(want.is_some(), Relaxed);
++        if self.on != want {
++            self.change(app, want);
++        }
++        while let Ok(c) = FG_TEXT.try_receive() {
++            app.fgtext.put(c);
++        }
++        (app.fgtext.frames, app.fgtext.work_us) = (FG_FRAMES.load(Relaxed), FG_WORK_MAX_US.load(Relaxed));
++    }
++
++    /// A step toward `want`: stop what runs, wait for its room, then start.
++    #[inline(never)]
++    fn change(&mut self, app: &mut App, want: Option<(u8, u8)>) {
++        if self.running {
++            self.running = DSP.try_send(DspCmd::Flowgraph(false)).is_err();
++            return;
++        }
++        let Some((slot, _)) = want else {
++            self.on = None;
++            return;
++        };
++        if !self.loader.free() {
++            return;
++        }
++        match self.plugin(slot) {
++            None => return, // again next turn
++            Some("") => {}
++            Some(problem) => {
++                app.fgtext.problem = problem;
++                self.on = want;
++                return;
++            }
++        }
++        FG_WORK_MAX_US.store(0, Relaxed);
++        self.loader.give();
++        if DSP.try_send(DspCmd::Flowgraph(true)).is_ok() {
++            (self.on, self.running) = (want, true);
++        } else {
++            // SAFETY: the DSP task wasn't told.
++            unsafe { self.loader.take() }
++        }
++    }
++
++    /// The plugin in `slot` loaded: empty, or what the screen says of why not. None: the chip was in use, try again.
++    fn plugin(&mut self, slot: u8) -> Option<&'static str> {
++        let mut read = true;
++        let r = self.loader.load(&mut |at, b| {
++            let inside = at + b.len() as u32 <= PLUGIN_LEN;
++            read = !inside || crate::store::part_read(plugin_addr(slot) + at, b);
++            inside && read
++        })?;
++        if !read && self.tries < TRIES {
++            self.tries += 1;
++            return None;
++        }
++        self.tries = 0;
++        Some(match r {
++            Ok(_) => "",
++            Err(Error::File | Error::Crc) => "Damaged: send it again",
++            Err(Error::Format | Error::Unknown(..)) => "Needs newer firmware",
++            Err(Error::Room) => "Too large for the radio",
++            Err(Error::Slow(_)) => "Too slow for the radio",
++            Err(Error::Rate | Error::Block(_)) => "Not for this radio",
++        })
++    }
++}
+diff --git a/firmware/src/tasks/mod.rs b/firmware/src/tasks/mod.rs
+index 5d644f39..2fbd1904 100644
+--- a/firmware/src/tasks/mod.rs
++++ b/firmware/src/tasks/mod.rs
+@@ -2,6 +2,8 @@
+ //! the input sampler that feeds the UI.
+ 
+ pub mod acars;
++#[cfg(feature = "fgtext")]
++pub mod fgtext;
+ pub mod aprs;
+ pub mod decode;
+ pub mod dsp;
+diff --git a/firmware/src/tasks/radio/mod.rs b/firmware/src/tasks/radio/mod.rs
+index 37159868..bf9a2c38 100644
+--- a/firmware/src/tasks/radio/mod.rs
++++ b/firmware/src/tasks/radio/mod.rs
+@@ -262,6 +262,9 @@ struct Radio {
+     /// APRS-55 (decision 309): each chip's REG_28 noise gate and REG_73 AFC as last set (true: off, the APRS slot's
+     /// data set-up); None after a sleep, so the next tune writes them.
+     data_rx: [Option<bool>; 2],
++    /// The `fgtext` build: the chips (bits) whose noise gate Text modes turned off.
++    #[cfg(feature = "fgtext")]
++    gate_off: u8,
+     /// When the battery was last read (PWR-20).
+     bat_at: Option<u32>,
+     si: Si4732<SiBus>,
+@@ -952,6 +955,8 @@ pub async fn task() {
+         tone_hold: [ferrite_core::softsq::ToneHold::DEFAULT; 2],
+         open_fast: [None; 2],
+         data_rx: [None; 2],
++        #[cfg(feature = "fgtext")]
++        gate_off: 0,
+         path: Path::new(),
+         muted: false,
+         si_used: false,
+diff --git a/firmware/src/tasks/radio/tick.rs b/firmware/src/tasks/radio/tick.rs
+index 054abd63..d9eb79f1 100644
+--- a/firmware/src/tasks/radio/tick.rs
++++ b/firmware/src/tasks/radio/tick.rs
+@@ -64,6 +64,19 @@ impl Radio {
+         self.live.tx.voice = self.tx.vox_det.step(mic, level, tail as u32 * 100, blocked, now);
+     }
+ 
++    /// The `fgtext` build: the noise gate off on each chip set for voice while Text modes decodes, and back on after.
++    /// A chip asleep or on the APRS slot (its gate is off already) is left alone.
++    #[cfg(feature = "fgtext")]
++    fn text_gate(&mut self) {
++        let off = crate::tasks::fgtext::DECODING.load(core::sync::atomic::Ordering::Relaxed);
++        for n in 0..2u8 {
++            if self.data_rx[n as usize] == Some(false) && (self.gate_off & 1 << n != 0) != off {
++                radio_chip::rx_gate(&mut self.chip(n), !off);
++                self.gate_off ^= 1 << n;
++            }
++        }
++    }
++
+     pub(super) async fn tick(&mut self) {
+         crate::restart::mark_radio(ferrite_core::hangmark::radio::TICK); // SAFE-8.4: the tick, then its parts as they run
+         // SAFE-14: the PTT inputs looked at every tick, so the guard learns they were let go after boot. Looked at
+@@ -71,6 +84,8 @@ impl Radio {
+         #[cfg(feature = "tx")]
+         self.ptt_seen_released();
+         self.mcu_temp();
++        #[cfg(feature = "fgtext")]
++        self.text_gate();
+         self.seek_poll(); // HF-31: a seek runs here, never inside a command (MODE-7)
+         self.fm_poll();
+         self.sq_cal(); // SQL-1
+diff --git a/firmware/src/tasks/radio/tune.rs b/firmware/src/tasks/radio/tune.rs
+index af509e50..8786460f 100644
+--- a/firmware/src/tasks/radio/tune.rs
++++ b/firmware/src/tasks/radio/tune.rs
+@@ -214,6 +214,10 @@ impl Radio {
+         if self.data_rx[n as usize] != Some(data) {
+             radio_chip::rx_data(&mut self.chip(n), data);
+             self.data_rx[n as usize] = Some(data);
++            #[cfg(feature = "fgtext")]
++            {
++                self.gate_off &= !(1 << n); // as the slot wants it again: the next tick looks
++            }
+         }
+         // TERM-42: the bench's receive AF filter override over the FM tune's REG_2B (APRS-55's bits too: it wins).
+         #[cfg(feature = "bench")]
+diff --git a/firmware/src/tasks/sstv.rs b/firmware/src/tasks/sstv.rs
+index 1a9e90c4..4f80f036 100644
+--- a/firmware/src/tasks/sstv.rs
++++ b/firmware/src/tasks/sstv.rs
+@@ -65,7 +65,7 @@ impl Sstv {
+         }
+         while let Ok(ev) = SSTV_EV.try_receive() {
+             let row = match ev {
+-                ferrite_core::sstv::Event::Line(_, i) => SSTV_ROWS.lock(|r| r.borrow()[i as usize % 4]),
++                ferrite_core::sstv::Event::Line(_, i) => SSTV_ROWS.lock(|r| r.borrow().get(i as usize).copied().unwrap_or([0; ferrite_core::sstv::WIDTH])),
+                 _ => [0; ferrite_core::sstv::WIDTH],
+             };
+             app.sstv_event(ev, &row, store);
+diff --git a/firmware/src/tasks/ui.rs b/firmware/src/tasks/ui.rs
+index 884a523c..05052b7b 100644
+--- a/firmware/src/tasks/ui.rs
++++ b/firmware/src/tasks/ui.rs
+@@ -654,6 +654,8 @@ pub async fn task() {
+     let mut decode = super::decode::Decode::new();
+     let mut sstv = super::sstv::Sstv::new();
+     let mut acars = super::acars::Acars::new();
++    #[cfg(feature = "fgtext")]
++    let mut fgtext = super::fgtext::FgTask::new();
+     // MODE-6: the command taken from the App that the Radio task's channel had no room for; it goes first.
+     let mut held: Option<RadioCmd> = None;
+     // LINK-38: when the screen was last drawn, and whether input since wants it drawn now.
+@@ -1039,6 +1041,8 @@ pub async fn task() {
+                 acars.poll(&app, store, &live);
+             }
+         }
++        #[cfg(feature = "fgtext")]
++        fgtext.poll(&mut app);
+         sec!(2); // aprs, decode
+         // PWR-26.1: a key just in raises the clock here, before its commands go: its beep, started by the Radio task
+         // at once, holds any switch until it ends (PWR-26.4), so the governor below found audio busy and the key's
+diff --git a/sim/Cargo.toml b/sim/Cargo.toml
+index 8afcf8a5..03755bfd 100644
+--- a/sim/Cargo.toml
++++ b/sim/Cargo.toml
+@@ -30,6 +30,8 @@ path = "src/bin/record.rs"
+ [features]
+ # The fake radio's answers to the terminal's bench commands (decision 151); the sims are user builds without it.
+ bench = ["ferrite-core/bench", "ferrite-app/bench", "ferrite-app/bench-extra"]
++# Experimental: the Text modes screen and its plugins (listed and picked; the sims run no flowgraph).
++fgtext = ["ferrite-app/fgtext"]
+ 
+ [dependencies]
+ ferrite-core.workspace = true
+diff --git a/tools/ferrite_link.py b/tools/ferrite_link.py
+index b54040ee..e46c244c 100644
+--- a/tools/ferrite_link.py
++++ b/tools/ferrite_link.py
+@@ -14,6 +14,9 @@ the radio's side is ferrite-core's link.rs and ferrite-app's link.rs).
+     python3 tools/ferrite_link.py PORT readmany [channel|zone|preset] [FIRST [COUNT]]  # whole records, several a frame (LINK-40)
+     python3 tools/ferrite_link.py PORT log [N]                    # the event log, newest first (LINK-42)
+     python3 tools/ferrite_link.py PORT baud 230400
++    python3 tools/ferrite_link.py PORT plugins                    # fgtext builds: the flowgraph plugins stored
++    python3 tools/ferrite_link.py PORT plugin-send FILE.fgp [1-8] # store one (from grc2rs), in place of one of its name
++    python3 tools/ferrite_link.py PORT plugin-remove 1-8
+     python3 tools/ferrite_link.py PORT reboot                     # into the bootloader, for flash.py
+     python3 tools/ferrite_link.py PORT term "LINE" ["LINE" ...]   # terminal command lines over the link (LINK-34)
+     python3 tools/ferrite_link.py PORT slot [A|B|C]             # a slot's working fields (LINK-33)
+@@ -83,6 +86,7 @@ import socket
+ import struct
+ import sys
+ import time
++import zlib
+ 
+ PROTOCOL = 1  # decision 385: protocol 1 as 0.9 first releases it; until then no older one is kept
+ HELLO, INFO, AUTH, READ, WRITE, DELETE, BEGIN, END, SLOT, BAUD, REBOOT, KEY, CMD, MORE, UI = (
+@@ -101,6 +105,7 @@ AUDIO_RAW = 0x58  # LINK-13.9: the bench's raw stream
+ SETTINGS, CHANNEL, ZONE, PRESET, APRS = 1, 2, 3, 4, 5
+ CONTACT = 6  # APRS-42
+ POSITION = 7  # LINK-53: a channel's position by number, <ii lat, lon in 1e-7 degree; b"" clears it
++PLUGINS, PLUGIN_LEN, PLUGIN_SLOTS = 0x0C8000, 4096, 8  # fgtext builds: ferrite-core's layout::PLUGINS
+ DATA_READ, DATA_WRITE = 0x61, 0x62  # LINK-59, LINK-60 (decision 333): the SPI data range raw (writes: the cable only)
+ CLOCK = 0x63  # LINK-65 (decision 340): set or read the radio's clock
+ SSB_WRITE = 0x64  # LINK-73 (decision 457): the SSB patch into a radio on Ferrite (Console sends it)
+@@ -638,6 +643,38 @@ class Link:
+         """LINK-62: the layout header written last; the radio restarts on it."""
+         self.ok(DATA_WRITE, struct.pack("<BH", 2, layout))
+ 
++    def plugin_name(self, slot):
++        """The name of the flowgraph plugin in `slot` (0-7), or None when there is none."""
++        h = self._when_free(DATA_READ, struct.pack("<BIB", 0, PLUGINS + slot * PLUGIN_LEN, 32))
++        name = h[16:32].split(b"\0")[0]
++        return name.decode("ascii", "replace") if h[:4] == b"FGPL" and name else None
++
++    def plugin_erase(self, slot):
++        self._when_free(DATA_WRITE, bytes([0x70, slot]))
++
++    def plugin_store(self, slot, data):
++        """Erased, written, and read back. The first bytes go last: cut short, the place stays empty."""
++        self.plugin_erase(slot)
++        for at in [*range(64, len(data), 64), 0]:
++            self._when_free(DATA_WRITE, struct.pack("<BBH", 0x71, slot, at) + data[at:at + 64])
++        got = b"".join(self._when_free(DATA_READ, struct.pack("<BIB", 0, PLUGINS + slot * PLUGIN_LEN + at, min(232, len(data) - at)))
++                       for at in range(0, len(data), 232))
++        if got != data:
++            sys.exit("the radio didn't keep what was sent: send it again")
++
++    def _when_free(self, ty, payload, seconds=5.0):
++        """The answer, asked again while the radio's store is busy."""
++        t0 = time.time()
++        while True:
++            s, rest = self.ask(ty, payload)
++            if s == 0:
++                return rest
++            if STATUS[s] != "busy" or time.time() - t0 > seconds:
++                if ty == DATA_WRITE and STATUS[s] == "bad argument":
++                    sys.exit("this firmware doesn't take plugins (nothing was written): it needs an fgtext build")
++                sys.exit(f"0x{ty:02X}: {why(s, rest)}")
++            time.sleep(0.02)
++
+     def ssb_held(self):
+         """LINK-73: the SHA-256 (hex) of the SSB patch the radio holds, verified, or None."""
+         a = self.ok(SSB_WRITE, bytes([3]))
+@@ -1282,6 +1319,22 @@ def ago(s):
+     return "before restart" if s == 0xFFFFFFFF else f"{s} s ago"
+ 
+ 
++def read_plugin(path):
++    """A .fgp from grc2rs, checked as the radio will (its header and CRC), and its name."""
++    d = open(path, "rb").read()
++    if len(d) < 44 or d[:4] != b"FGPL":
++        sys.exit(f"{path}: not a plugin: make one with `python -m grc2rs plugin FLOW.grc`")
++    ver, _, n, crc = struct.unpack("<HHII", d[4:16])
++    if ver != 1 or n != len(d) - 16 or zlib.crc32(d[16:]) != crc:
++        sys.exit(f"{path}: damaged, or another format")
++    if len(d) > PLUGIN_LEN:
++        sys.exit(f"{path}: {len(d)} bytes; the radio takes {PLUGIN_LEN}")
++    name = d[16:32].split(b"\0")[0].decode("ascii", "replace")
++    if not 0 < len(name) <= 10:
++        sys.exit(f"{path}: its name, {name!r}, must be 1 to 10 characters: give grc2rs a shorter one with --name")
++    return d, name
++
++
+ def main():
+     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+     ap.add_argument("port", help="a device, ble:ID, tcp:HOST:PORT, a name from radios.toml (NAME:ble), or auto")
+@@ -1639,6 +1692,29 @@ def run(link, a):
+             where = f" {e['pos'][0]:.5f},{e['pos'][1]:.5f}" if e["pos"] else ""
+             print(f"#{e['seq']} {ago(e['ago_s'])} {e['src']} {e['freq'] / 100000:.5f} MHz slot {'ABC'[e['slot']] if e['slot'] < 3 else e['slot']}"
+                   f"{' unread' if e['unread'] else ''} id {e['id']}{where} {e['name']!r} {e['text']!r}")
++    elif a.cmd in ("plugins", "plugin-send", "plugin-remove"):
++        file = read_plugin(a.args[0]) if a.cmd == "plugin-send" else None  # before anything is asked of the radio
++        names = [link.plugin_name(i) for i in range(PLUGIN_SLOTS)]
++        if a.cmd == "plugins":
++            for i, n in enumerate(names):
++                print(f"{i + 1}: {n or '-'}")
++            return 0
++        pick = a.args[1:] if file else a.args
++        if pick and pick[0] not in map(str, range(1, PLUGIN_SLOTS + 1)) or not file and not pick:
++            sys.exit(f"a place is 1 to {PLUGIN_SLOTS}")
++        if not file:
++            slot = int(pick[0]) - 1
++            link.plugin_erase(slot)
++            print(f"{slot + 1}: {names[slot] or 'nothing'} removed")
++            return 0
++        data, name = file
++        free = [names.index(name)] if name in names else [i for i, n in enumerate(names) if n is None]
++        if not pick and not free:
++            sys.exit(f"all {PLUGIN_SLOTS} places are taken: remove one first, or say which to replace")
++        slot = int(pick[0]) - 1 if pick else free[0]
++        link.plugin_store(slot, data)
++        print(f"{slot + 1}: {name} stored ({len(data)} bytes){f', in place of {names[slot]}' if names[slot] else ''}; "
++              "on the radio: MENU 0 3 9, then MENU")
+     elif a.cmd == "baud":
+         rate = int(a.args[0])
+         link.ok(BAUD, struct.pack("<I", rate))
+diff --git a/tools/mkbtf.sh b/tools/mkbtf.sh
+index b7eb5256..80e3233e 100755
+--- a/tools/mkbtf.sh
++++ b/tools/mkbtf.sh
+@@ -37,13 +37,18 @@ case "$1" in
+     tx-bench) name=ferrite-txbench build="fw --features tx-bench" ;; # tx + bench, Dry TX on at power-on
+     reader) name=ferrite-reader build="fw-reader" elf=ferrite-reader ;;
+     restorer) name=ferrite-restorer build="fw-restorer" elf=ferrite-restorer ;; # Back to stock without Ferrite (BACKUP-13)
+-    *) echo "usage: $0 [bringup | tx | tx-bench | reader | restorer] [clock-24 | clock-48 | clock-96 | clock-144 | clock-192 | clock-240 | bench-extra]" >&2; exit 2 ;;
++    *) echo "usage: $0 [bringup | tx | tx-bench | reader | restorer] [clock-24 | clock-48 | clock-96 | clock-144 | clock-192 | clock-240 | bench-extra | slim | fgtext]" >&2; exit 2 ;;
+ esac
+ case "$2" in
+     "") ;;
+     clock-24|clock-48|clock-96|clock-144|clock-192|clock-240)
+         name="$name-${2#clock-}"
+         case "$build" in *--features*) build="$build,$2" ;; *) build="$build --features $2" ;; esac ;;
++    slim|fgtext)
++        # experimental (firmware/Cargo.toml): without the SSTV and ACARS decoders; that and flowgraph plugins that end in
++        # text, on their screen
++        name="$name-$2"
++        case "$build" in *--features*) build="$build,$2" ;; *) build="$build --features $2" ;; esac ;;
+     bench-extra)
+         # TERM-38.1: a bench build with the tests no tool calls (fsk, synthfsk); may not fit in 948 KB
+         name="$name-extra"

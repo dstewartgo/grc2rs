@@ -1,0 +1,41 @@
+id: grrt_rtty_text_sink
+label: RTTY Text Display
+category: '[Handheld Radio]'
+flags: [ python ]
+
+parameters:
+- id: samp_rate
+  label: Sample Rate
+  dtype: real
+  default: samp_rate/8
+- id: baud
+  label: Baud
+  dtype: real
+  default: '45.45'
+- id: quality
+  label: Quality (0-1)
+  dtype: real
+  default: '0.75'
+- id: usos
+  label: Unshift on Space
+  dtype: bool
+  default: 'True'
+  options: ['True', 'False']
+  option_labels: ['Yes', 'No']
+
+inputs:
+- domain: stream
+  dtype: float
+
+templates:
+  imports: import grrt
+  make: grrt.rtty_text_sink(${samp_rate}, ${baud}, ${quality}, ${usos})
+
+documentation: |-
+  Decodes RTTY (ITA2) from soft bits and shows the text: on the radio's screen when grc2rs compiles the flowgraph, on the console in GNU Radio.
+
+  Input: +1 for mark, -1 for space, near 0 when unsure, through a filter one bit long.
+
+  Quality: how sure the bits of a character must be on average. Noise alone gives 0.5; lower shows weaker signals and more rubbish.
+
+file_format: 1

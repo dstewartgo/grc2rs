@@ -1,0 +1,26 @@
+[package]
+name = "grc2rs-harness"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "PC harness: streams a raw f32 file through a grc2rs-generated flowgraph"
+
+[features]
+# The harness for flowgraphs that end in text (its generated_text.rs is written by `grc2rs test`).
+text = []
+
+[[bin]]
+name = "grc2rs-harness"
+path = "src/main.rs"
+
+[[bin]]
+name = "grc2rs-harness-text"
+path = "src/text.rs"
+required-features = ["text"]
+
+[[bin]]
+name = "grc2rs-harness-plugin"
+path = "src/plugin.rs"
+
+[dependencies]
+grrt = { path = "../runtime" }

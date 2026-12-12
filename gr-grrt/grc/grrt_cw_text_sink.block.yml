@@ -1,0 +1,41 @@
+id: grrt_cw_text_sink
+label: CW Text Display
+category: '[Handheld Radio]'
+flags: [ python ]
+
+parameters:
+- id: samp_rate
+  label: Sample Rate
+  dtype: real
+  default: '500'
+- id: quality
+  label: Quality (0-1)
+  dtype: real
+  default: '0.75'
+- id: min_wpm
+  label: Slowest (WPM)
+  dtype: real
+  default: '5'
+- id: max_wpm
+  label: Fastest (WPM)
+  dtype: real
+  default: '45'
+
+inputs:
+- domain: stream
+  dtype: float
+
+templates:
+  imports: import grrt
+  make: grrt.cw_text_sink(${samp_rate}, ${quality}, ${min_wpm}, ${max_wpm})
+
+documentation: |-
+  Decodes Morse from the power of a keyed tone and shows the text: on the radio's screen when grc2rs compiles the flowgraph, on the console in GNU Radio. The speed is found and followed by itself.
+
+  Input: the tone's power (I*I + Q*Q), through a filter wide enough for the fastest dots. About 500 samples a second is plenty.
+
+  Quality: how plainly the level must be on or off. Lower shows weaker signals and more rubbish from noise.
+
+  _ is a character that isn't Morse. * is SK, + is AR, = is BT, ( is KN.
+
+file_format: 1

@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = ["runtime", "harness", "target-check"]
+# harness and target-check compile a generated flowgraph (src/generated.rs) that
+# `python -m grc2rs test` writes first, so a bare `cargo build` covers the runtime only.
+default-members = ["runtime"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# The PC harness keeps runtime checks on so frame-size or queue bugs fail loudly.
+[profile.release.package.grc2rs-harness]
+debug-assertions = true
+overflow-checks = true
+
+[profile.release.package.grrt]
+debug-assertions = true
+overflow-checks = true
+
+[profile.dev]
+panic = "abort"
+
+# Lints the members inherit (none yet); lets grrt be used from workspaces that check lint inheritance.
+[workspace.lints]

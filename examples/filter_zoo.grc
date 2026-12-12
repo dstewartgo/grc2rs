@@ -1,0 +1,221 @@
+options:
+  parameters: {author: grc2rs examples, catch_exceptions: 'True', category: '[GRC
+      Hier Blocks]', cmake_opt: '', comment: '', copyright: '', description: '', gen_cmake: 'On',
+    gen_linking: dynamic, generate_options: qt_gui, hier_block_src_path: '.:', id: filter_zoo,
+    max_nouts: '0', output_language: python, placement: '(0,0)', qt_qss_theme: '',
+    realtime_scheduling: '', run: 'True', run_command: '{python} -u {filename}', run_options: prompt,
+    sizing_mode: fixed, thread_safe_setters: '', title: Filter zoo, window_size: '(1000,1000)'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 8]
+    rotation: 0
+    state: enabled
+blocks:
+- name: samp_rate
+  id: variable
+  parameters: {value: '48000', comment: ''}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 200]
+    rotation: 0
+    state: enabled
+- name: cutoff
+  id: variable
+  parameters: {value: '2500', comment: ''}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [188, 260]
+    rotation: 0
+    state: enabled
+- name: lpf_taps
+  id: variable_low_pass_filter_taps
+  parameters: {gain: '1.0', samp_rate: samp_rate, cutoff_freq: cutoff, width: '800',
+    win: window.WIN_BLACKMAN, beta: '6.76', value: '', comment: ''}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [368, 320]
+    rotation: 0
+    state: enabled
+- name: radio_rx
+  id: blocks_file_source
+  parameters: {file: rx_audio.f32, type: float, repeat: 'False', vlen: '1', offset: '0',
+    length: '0', begin_tag: pmt.PMT_NIL, comment: '', affinity: '', alias: '', maxoutbuf: '0',
+    minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [548, 380]
+    rotation: 0
+    state: enabled
+- name: throttle
+  id: blocks_throttle
+  parameters: {type: float, samples_per_second: samp_rate, vlen: '1', ignoretag: 'True',
+    comment: '', affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [728, 200]
+    rotation: 0
+    state: enabled
+- name: fir
+  id: fir_filter_xxx
+  parameters: {type: fff, decim: '1', taps: lpf_taps, samp_delay: '0', comment: '',
+    affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [908, 260]
+    rotation: 0
+    state: enabled
+- name: hpf
+  id: high_pass_filter
+  parameters: {type: fir_filter_fff, decim: '1', interp: '1', gain: '1', samp_rate: samp_rate,
+    cutoff_freq: '200', width: '200', win: window.WIN_HANN, beta: '6.76', comment: '',
+    affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1088, 320]
+    rotation: 0
+    state: enabled
+- name: notch
+  id: band_reject_filter
+  parameters: {type: fir_filter_fff, decim: '1', interp: '1', gain: '1', samp_rate: samp_rate,
+    low_cutoff_freq: '900', high_cutoff_freq: '1100', width: '400', win: window.WIN_KAISER,
+    beta: '5.0', comment: '', affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1268, 380]
+    rotation: 0
+    state: enabled
+- name: iir
+  id: iir_filter_xxx
+  parameters: {type: ffd, fftaps: '[0.2, 0.3, 0.2]', fbtaps: '[1.0, -0.5, 0.2]', oldstyle: 'False',
+    comment: '', affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1448, 200]
+    rotation: 0
+    state: enabled
+- name: smooth
+  id: single_pole_iir_filter_xx
+  parameters: {type: float, alpha: '0.3', vlen: '1', comment: '', affinity: '', alias: '',
+    maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1628, 260]
+    rotation: 0
+    state: enabled
+- name: delay
+  id: blocks_delay
+  parameters: {type: float, delay: '37', num_ports: '1', vlen: '1', showports: 'False',
+    comment: '', affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1808, 320]
+    rotation: 0
+    state: enabled
+- name: dc_short
+  id: dc_blocker_xx
+  parameters: {type: ff, length: '16', long_form: 'False', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1988, 380]
+    rotation: 0
+    state: enabled
+- name: diff
+  id: blocks_sub_xx
+  parameters: {type: float, num_inputs: '2', vlen: '1', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2168, 200]
+    rotation: 0
+    state: enabled
+- name: bypassed_gain
+  id: blocks_multiply_const_vxx
+  parameters: {type: float, const: '100', vlen: '1', comment: '', affinity: '', alias: '',
+    maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2348, 260]
+    rotation: 0
+    state: bypassed
+- name: disabled_gain
+  id: blocks_multiply_const_vxx
+  parameters: {type: float, const: '7', vlen: '1', comment: '', affinity: '', alias: '',
+    maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2528, 320]
+    rotation: 0
+    state: disabled
+- name: scope
+  id: qtgui_time_sink_x
+  parameters: {type: float, name: '""', ylabel: Amplitude, yunit: '""', size: '1024',
+    srate: samp_rate, grid: 'False', autoscale: 'False', ymin: '-1', ymax: '1', nconnections: '1',
+    update_time: '0.10', entags: 'True', gui_hint: '', comment: '', affinity: '',
+    alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2708, 380]
+    rotation: 0
+    state: enabled
+- name: speaker
+  id: audio_sink
+  parameters: {samp_rate: samp_rate, device_name: '', ok_to_block: 'True', num_inputs: '1',
+    comment: '', affinity: '', alias: '', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [2888, 200]
+    rotation: 0
+    state: enabled
+connections:
+- [radio_rx, '0', throttle, '0']
+- [throttle, '0', fir, '0']
+- [fir, '0', hpf, '0']
+- [hpf, '0', notch, '0']
+- [notch, '0', iir, '0']
+- [iir, '0', smooth, '0']
+- [smooth, '0', diff, '0']
+- [smooth, '0', delay, '0']
+- [delay, '0', dc_short, '0']
+- [dc_short, '0', diff, '1']
+- [diff, '0', bypassed_gain, '0']
+- [bypassed_gain, '0', speaker, '0']
+- [diff, '0', scope, '0']
+- [radio_rx, '0', disabled_gain, '0']
+metadata: {file_format: 1, grc_version: 3.10.12.0}

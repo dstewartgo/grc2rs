@@ -1,0 +1,12 @@
+[package]
+name = "grrt"
+version = "0.1.0"
+edition = "2021"
+description = "no_std, allocation-free runtime blocks for flowgraphs compiled by grc2rs"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+libm = "0.2"
+
+[lints]
+workspace = true
